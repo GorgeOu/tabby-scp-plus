@@ -4,7 +4,7 @@
 
 ## 安装或从 0.1 升级
 
-1. 获取 `tabby-scp-plus-0.3.0.tgz`，或按下文从源码构建。
+1. [下载 v0.3.0 安装包](https://github.com/GorgeOu/tabby-scp-plus/raw/refs/heads/main/downloads/tabby-scp-plus-0.3.0.tgz)，或按下文从源码构建。
 2. 在 Tabby 中打开 **设置 → 插件 → 打开插件目录**，然后完全退出 Tabby。
 3. 将压缩包内的 `package` 文件夹放到插件目录的 `node_modules` 下，并改名为 `tabby-scp-plus`。升级时替换这个同名插件文件夹。最终应该能找到 `node_modules/tabby-scp-plus/package.json` 和相邻的 `dist` 文件夹。
 4. 重启 Tabby，连接 SSH。点击顶部工具栏的双向箭头 **SCP / SFTP 文件传输**，或右键 SSH 标签页选择 **打开 SCP 文件传输** 或 **打开 SFTP 文件传输**。分屏时使用当前聚焦的 SSH 窗格。
