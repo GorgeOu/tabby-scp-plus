@@ -7,8 +7,10 @@ const os = require('node:os')
 const path = require('node:path')
 const { PassThrough, Readable } = require('node:stream')
 const { downloadFile, uploadFile } = require('../dist/scp')
-const { listLocal, listRemote } = require('../dist/files')
+const { listLocal, listRemote, remoteEntry } = require('../dist/files')
 const { TransferQueue } = require('../dist/queue')
+const { shellQuote } = require('../dist/channel')
+const { readOnly, shellOutput } = require('../dist/control')
 
 const scpAvailable = process.platform !== 'win32' && !spawnSync('scp', ['-V']).error
 const interop = { skip: !scpAvailable && 'requires POSIX sh and scp', timeout: 15000 }
@@ -45,6 +47,101 @@ async function dirs(t) {
     await Promise.all(folders.map(dir => fs.mkdir(dir)))
     return folders
 }
+
+test('the first home listing recovers a truncated reply without a manual refresh', interop, async t => {
+    const [, remote] = await dirs(t)
+    await fs.writeFile(path.join(remote, 'home-item'), 'first')
+    let reads = 0
+    const exec = (cmd, signal) => {
+        if (++reads === 1) {
+            return scripted(['SCP2\0' + remote + '\0fhome-item\0\0'])()
+        }
+        return shellExec('export HOME=' + shellQuote(remote) + '; ' + cmd, signal)
+    }
+    const dir = await listRemote(exec, '~', new AbortController().signal)
+    assert.equal(dir.path, remote)
+    assert.deepEqual(dir.entries.map(e => e.name), ['home-item'])
+    assert.equal(reads, 2)
+})
+
+test('a published upload succeeds when exec EOF can overtake the last output of both command channels', interop, async t => {
+    const [local, remote] = await dirs(t)
+    const source = path.join(local, 'delayed'), dest = path.join(remote, 'delayed')
+    const content = randomBytes(8317)
+    await fs.writeFile(source, content)
+    const exec = async (cmd, signal) => {
+        const proc = await shellExec(cmd, signal)
+        if (cmd.includes('scp -t')) { return proc }
+        const stdout = new PassThrough()
+        let tail = Buffer.alloc(0), timer
+        proc.stdout.on('data', chunk => {
+            clearTimeout(timer)
+            const data = Buffer.concat([tail, chunk])
+            const split = Math.max(0, data.length - 6)
+            stdout.write(data.subarray(0, split))
+            tail = data.subarray(split)
+            timer = setTimeout(() => { stdout.write(tail); tail = Buffer.alloc(0) }, 35)
+        })
+        proc.stdout.on('end', () => { clearTimeout(timer); stdout.end() })
+        return { ...proc, stdout }
+    }
+    let failure
+    try { await uploadFile(exec, source, remote, noop, new AbortController().signal) } catch (e) { failure = e }
+    assert.deepEqual(await fs.readFile(dest), content)
+    assert.ifError(failure)
+})
+
+test('remote files retain their sizes and modification times on a minimal host without the stat utility', interop, async t => {
+    const [bin, remote] = await dirs(t)
+    for (const tool of ['sh', 'ls', 'date', 'wc']) {
+        await fs.symlink('/bin/' + tool, path.join(bin, tool))
+    }
+    const file = path.join(remote, '两个 字\n.txt'), empty = path.join(remote, 'zero')
+    await fs.writeFile(file, Buffer.alloc(1057))
+    await fs.writeFile(empty, '')
+    await fs.utimes(file, 1234567890, 1234567890)
+    await fs.utimes(empty, 1000000000, 1000000000)
+    const exec = (cmd, signal) => shellExec('export PATH=' + shellQuote(bin) + '; ' + cmd, signal)
+    const entries = (await listRemote(exec, remote, new AbortController().signal)).entries
+    assert.deepEqual(entries.map(e => [e.name, e.size, e.mtime]).sort(),
+        [['zero', 0, 1000000000], [path.basename(file), 1057, 1234567890]].sort())
+    // A smaller ls applet may also lack --full-time. date -r still yields epoch seconds.
+    await fs.unlink(path.join(bin, 'ls'))
+    await fs.writeFile(path.join(bin, 'ls'),
+        '#!/bin/sh\nfor arg do [ "$arg" != --full-time ] || exit 1; done\nexec /bin/ls "$@"\n', { mode: 0o700 })
+    await fs.chmod(file, 0o751)
+    const item = await remoteEntry(exec, file, new AbortController().signal)
+    assert.deepEqual([item.size, item.mtime, item.mode], [1057, 1234567890, 0o751])
+})
+
+test('framed commands keep binary output across split markers and report a real exit status without retrying', { timeout: 2000 }, async () => {
+    const signal = new AbortController().signal
+    let calls = 0, exit = 0
+    const exec = async cmd => {
+        calls++
+        const tag = cmd.match(/TABBY-CTL-[0-9a-f-]{36}/u)[0]
+        const data = Buffer.from('login banner\n' + tag + '-BEGIN;a\0b\n' + tag + '-END:' + exit + ';')
+        // The remote can close immediately after the response. Its stdin may never acknowledge EOF.
+        return { stdout: Readable.from([...data].map(n => Buffer.from([n]))), stderr: () => '',
+            close: noop, end: () => new Promise(() => {}), write: async () => {} }
+    }
+    assert.deepEqual(await shellOutput(exec, 'unused', signal), Buffer.from('a\0b\n'))
+    exit = 7
+    await assert.rejects(readOnly(() => shellOutput(exec, 'unused', signal), signal), /退出码 7/)
+    assert.equal(calls, 2)
+})
+
+test('complete outer frames with missing directory entries cannot stand in for a valid listing', interop, async t => {
+    const [, remote] = await dirs(t)
+    await fs.writeFile(path.join(remote, 'one'), 'one')
+    let calls = 0
+    const exec = (cmd, signal) => {
+        calls++
+        return shellExec(cmd.replace('"$tabby_count"', '"99"'), signal)
+    }
+    await assert.rejects(listRemote(exec, remote, new AbortController().signal), /远端目录记录不完整/)
+    assert.equal(calls, 2)
+})
 
 test('real SCP round trip for binary and empty files, Unicode and literal shell punctuation', interop, async t => {
     const [local, remote, downloads] = await dirs(t)
@@ -103,7 +200,9 @@ test('losing the publication reply requires both a committed stage and the exact
             if (outcome === 'never published') { return scripted([])() }
             const proc = await shellExec(cmd, abort)
             const stdout = Readable.from((async function* () {
-                for await (const _ of proc.stdout) { /* Discard the reply after the real command runs. */ }
+                // This relay closes its input and discards stdout, even if the remote waits for our receipt.
+                await proc.end()
+                for await (const _ of proc.stdout) { /* Let the real publication finish. */ }
                 if (outcome === 'changed') { await fs.writeFile(target, 'evil') }
             })())
             return { ...proc, stdout }

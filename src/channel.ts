@@ -28,6 +28,7 @@ export interface RemoteProcess {
 }
 
 export type Exec = (command: string, signal: AbortSignal) => Promise<RemoteProcess>
+export class IncompleteReply extends Error {}
 
 export function checkAbort(signal: AbortSignal): void {
     if (signal.aborted) {
@@ -69,13 +70,25 @@ export function sessionExec(client: SessionClient): Exec {
         const errors: Buffer[] = []
         let errorBytes = 0
         const fail = (err: Error) => { stdout.destroy(err) }
-        const end = () => { if (!stdout.readableEnded) { stdout.push(null) } }
+        let endPending: NodeJS.Immediate | undefined
+        let outputEnded = false
+        // russh delivers data and terminal notifications through different native callbacks.
+        // Drain callbacks already queued in this turn before ending the Node stream.
+        const end = () => {
+            if (!outputEnded && !endPending) {
+                endPending = setImmediate(() => {
+                    endPending = undefined
+                    outputEnded = true
+                    if (!stdout.destroyed) { stdout.push(null) }
+                })
+            }
+        }
         const subscriptions = [
             channel.data$.subscribe({ next: data => {
                 // russh delivers push events without a pause API. Bound unread data on slow disks.
                 if (stdout.readableLength + data.length > 64 * 1024 * 1024) {
                     fail(new Error('本地写入跟不上传输速度，接收缓冲区已满'))
-                } else if (!stdout.destroyed) {
+                } else if (!stdout.destroyed && !outputEnded) {
                     stdout.push(Buffer.from(data))
                 }
             }, error: fail }),
@@ -93,6 +106,7 @@ export function sessionExec(client: SessionClient): Exec {
         const close = () => {
             if (closed) { return }
             closed = true
+            if (endPending) { clearImmediate(endPending) }
             signal.removeEventListener('abort', abort)
             for (const subscription of subscriptions) { subscription.unsubscribe() }
             stdout.destroy()
@@ -125,7 +139,10 @@ export async function withProcess<T>(
     } catch (error) {
         checkAbort(signal)
         const details = proc.stderr()
-        if (details) { throw new Error((error instanceof Error ? error.message : String(error)) + '：' + details) }
+        if (details) {
+            const message = (error instanceof Error ? error.message : String(error)) + '：' + details
+            throw error instanceof IncompleteReply ? new IncompleteReply(message) : new Error(message)
+        }
         throw error
     } finally {
         proc.close()

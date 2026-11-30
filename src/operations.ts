@@ -16,7 +16,8 @@ import {
     unlink,
     utimes,
 } from 'node:fs/promises'
-import { checkAbort, type Exec, shellQuote, withProcess } from './channel'
+import { checkAbort, type Exec, shellQuote } from './channel'
+import { shellOutput } from './control'
 import type { Backend, Removal } from './backend'
 import { childPath, type Entry, homePath, listLocal, listRemote, localEntry, pathsFor, remoteEntry, resolveRemote, type Side } from './files'
 
@@ -57,24 +58,8 @@ export async function localDigest(absolute: string, signal: AbortSignal): Promis
     }
 }
 
-// russh does not expose exit status on every supported version. Require a positive completion record.
 export async function command(exec: Exec, script: string, signal: AbortSignal): Promise<string> {
-    return withProcess(exec, `{ ${script}\n} && printf '\\000DONE\\000'`, signal, async proc => {
-        const parts: Buffer[] = []
-        let length = 0
-        for await (const chunk of proc.stdout) {
-            length += chunk.length
-            if (length > 16384) {
-                throw new Error('远程响应过长')
-            }
-            parts.push(chunk)
-        }
-        const reply = Buffer.concat(parts).toString('utf8')
-        if (!reply.endsWith('\0DONE\0')) {
-            throw new Error('远端操作未完成')
-        }
-        return reply.slice(0, -6)
-    })
+    return (await shellOutput(exec, script, signal)).toString('utf8')
 }
 
 export class Endpoint {

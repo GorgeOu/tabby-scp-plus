@@ -3,7 +3,8 @@ import { constants } from 'node:fs'
 import { copyFile, link, lstat, open, rename, unlink } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import type { Readable } from 'node:stream'
-import { checkAbort, type Exec, type RemoteProcess, shellQuote, withProcess } from './channel'
+import { checkAbort, type Exec, IncompleteReply, type RemoteProcess, shellQuote, withProcess } from './channel'
+import { shellOutput } from './control'
 import { command, hashScript, localDigest, publishNew } from './operations'
 import { remoteEntry } from './files'
 
@@ -112,6 +113,41 @@ if [ -d "$stage" ] && [ ! -L "$stage" ]; then rm -f "$stage/$name" && rmdir "$st
     finally { clearTimeout(timer) }
 }
 
+/** A lost acknowledgement has an independent, read-only verification path. The SCP source
+ * waits for our final ACK, so proof does not depend on shell trailers or a remote hash utility. */
+async function verifyUploadBytes(exec: Exec, location: string, phase: 'staged' | 'published',
+    name: string, size: number, expectedHash: string, signal: AbortSignal): Promise<void> {
+    const published = phase === 'published'
+    const expectedStage = published ? '[ ! -e "$stage" ] && [ ! -L "$stage" ]' : '[ -d "$stage" ] && [ ! -L "$stage" ]'
+    const label = published ? '目标文件' : '暂存文件'
+    const verify = `${location}
+file="${published ? './$name' : '$stage/$name'}"
+${expectedStage} && [ -f "$file" ] && [ ! -L "$file" ] ||
+    { printf '\\001%s\\n' '无法核实${label}'; exit 1; }
+exec scp -f "$file"`
+    await withProcess(exec, verify, signal, async proc => {
+        const reader = new ScpReader(proc.stdout)
+        await proc.write(ACK)
+        if (await reader.record() !== 67) { throw new Error('无法核实' + label) }
+        const header = /^[0-7]{4} (\d+) (.+)$/u.exec(await reader.line())
+        if (!header || Number(header[1]) !== size || header[2] !== name) {
+            throw new Error(label + '的名称或大小不匹配')
+        }
+        const hash = createHash('sha256')
+        await proc.write(ACK)
+        let left = size
+        while (left > 0) {
+            checkAbort(signal)
+            const chunk = await reader.take(Math.min(CHUNK, left))
+            hash.update(chunk)
+            left -= chunk.length
+        }
+        await reader.ack()
+        if (hash.digest('hex') !== expectedHash) { throw new Error(label + ' SHA-256 不匹配') }
+        try { await proc.write(ACK) } catch { checkAbort(signal) }
+    })
+}
+
 export async function uploadFile(
     exec: Exec, localPath: string, remoteDirectory: string, progress: Progress, signal: AbortSignal,
     options: CopyOptions = {},
@@ -187,6 +223,7 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
                 (options.preserve && item.mtime !== time)) {
                 throw new Error('远端未确认接收，暂存文件未通过校验')
             }
+            await verifyUploadBytes(exec, location, 'staged', name, total, sentDigest, signal)
         }
         const verifyTarget = options.expectedDigest ? `[ ! -L "./$name" ] && [ -f "./$name" ] &&
     [ "$(digest "./$name")" = ${shellQuote(options.expectedDigest)} ] ||
@@ -195,29 +232,25 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
             ? `[ ! -L "./$name" ] && { [ ! -e "./$name" ] || [ -f "./$name" ]; } && mv -f "$stage/$name" .`
             : 'publish_new "$stage/$name" "./$name"'
         const commit = `${location}
-reject() { printf '%s%s\\n' '${REJECTED}' "$1"; exit 1; }
+reject() { printf '%s%s\\n' '${REJECTED}' "$1"; exit 0; }
 [ -d "$stage" ] && [ ! -L "$stage" ] && [ -f "$stage/$name" ] && [ ! -L "$stage/$name" ] ||
     reject '暂存文件已变化'
-${options.expectedDigest || !accepted ? hashScript : ''}
-${accepted ? '' : `[ "$(digest "$stage/$name")" = ${shellQuote(sentDigest)} ] || reject '暂存文件 SHA-256 不匹配'`}
+${options.expectedDigest ? hashScript : ''}
 ${verifyTarget}
 ${publishNew}
 ${publish} || reject '无法将暂存文件提交到目标名称'
 if rm -f "$stage/$name" && rmdir "$stage"; then printf '%s\\n' '${COMPLETE}'
 else printf '%s\\n' '${CLEANUP_PENDING}'; fi`
-        const result = await withProcess(exec, commit, signal, proc => readUploadReply(proc, async () => {
-            const reply = await new ScpReader(proc.stdout).line()
-            if (reply === COMPLETE || reply === CLEANUP_PENDING) { return reply }
-            throw new Error(reply.startsWith(REJECTED) ? reply.slice(REJECTED.length) : '未收到远端完成确认')
-        }))
-        if (result === null) {
-            // Only a successful publication removes our private directory. Also verify the published bytes.
-            const digest = await command(exec, `${location}
-${hashScript}
-if [ ! -e "$stage" ] && [ ! -L "$stage" ] && [ -f "./$name" ] && [ ! -L "./$name" ]; then digest "./$name"
-else printf 'UNCOMMITTED'; fi`, signal)
-            if (digest === 'UNCOMMITTED') { throw new Error('远端未确认提交，无法核实目标文件') }
-            if (digest !== sentDigest) { throw new Error('远端未确认提交，目标文件 SHA-256 不匹配') }
+        let result: string | undefined
+        try {
+            const reply = (await shellOutput(exec, commit, signal)).toString('utf8').trimEnd()
+            if (reply.startsWith(REJECTED)) { throw new Error(reply.slice(REJECTED.length)) }
+            if (reply !== COMPLETE && reply !== CLEANUP_PENDING) { throw new IncompleteReply('未收到远端完成确认') }
+            result = reply
+        } catch (error) {
+            checkAbort(signal)
+            if (!(error instanceof IncompleteReply)) { throw error }
+            await verifyUploadBytes(exec, location, 'published', name, total, sentDigest, signal)
         }
         ownsStage = result === CLEANUP_PENDING
     } finally {

@@ -35,7 +35,7 @@
                     <option *ngFor="let mark of pane.bookmarks" [value]="mark">{{ mark }}</option></select>
                 <button type="button" class="icon-button" [attr.aria-label]="pane.bookmarks.includes(pane.path) ? '移除目录书签' : '收藏目录'" [title]="pane.bookmarks.includes(pane.path) ? '移除目录书签' : '收藏目录'" [disabled]="!pane.path" (click)="pane.toggleBookmark()"><i [class]="pane.bookmarks.includes(pane.path) ? 'fas fa-star' : 'far fa-star'"></i></button></div>
             <p class="error" *ngIf="pane.error" role="alert">{{ pane.error }}</p>
-            <div class="file-list" [attr.aria-busy]="pane.loading">
+            <div class="file-list" tabindex="0" role="region" [attr.aria-label]="pane.label + '滚动区域'" [attr.aria-busy]="pane.loading">
                 <table [attr.aria-label]="pane.label + '列表'"><thead><tr>
                     <th class="pick"><input type="checkbox" #all [attr.aria-label]="'全选' + pane.label" [checked]="!!pane.visible.length && pane.selected.size === pane.visible.length"
                         [indeterminate]="pane.selected.size > 0 && pane.selected.size < pane.visible.length" (change)="pane.all(all.checked)"></th>
@@ -51,8 +51,8 @@
                             (dblclick)="entry.kind !== 'directory' && editEntry(pane,entry)">
                             <i class="fas" [ngClass]="entry.kind === 'directory' ? 'fa-folder folder-icon' : entry.kind === 'link' ? 'fa-link' : entry.kind === 'file' ? 'fa-file-alt' : 'fa-cog'" aria-hidden="true"></i>
                             <span>{{ entry.name }}</span></button></td>
-                        <td class="col-size">{{ entry.kind === 'file' && entry.size !== null ? formatBytes(entry.size) : entry.kind === 'directory' ? '目录' : entry.kind === 'link' ? '链接' : '—' }}</td>
-                        <td class="col-time" [title]="entry.mtime === null ? '' : (entry.mtime * 1000 | date:'yyyy-MM-dd HH:mm:ss')">{{ entry.mtime === null ? '—' : (entry.mtime * 1000 | date:'MM-dd HH:mm') }}</td>
+                        <td class="col-size" [title]="entry.kind === 'file' && entry.size !== null ? entry.size + ' B' : ''">{{ entry.kind === 'file' && entry.size !== null ? formatBytes(entry.size) : entry.kind === 'directory' ? '目录' : entry.kind === 'link' ? '链接' : '—' }}</td>
+                        <td class="col-time" [title]="entry.mtime === null ? '' : (entry.mtime * 1000 | date:'yyyy-MM-dd HH:mm:ss')">{{ entry.mtime === null ? '—' : (entry.mtime * 1000 | date:'yyyy-MM-dd HH:mm') }}</td>
                     </tr>
                 </tbody></table>
                 <p class="empty" *ngIf="!pane.visible.length && !pane.error">{{ pane.loading ? '正在读取目录…' : pane.query ? '没有匹配的条目' : '此目录没有可见条目' }}</p>

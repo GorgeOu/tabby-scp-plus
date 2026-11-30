@@ -1,6 +1,6 @@
 {
   "name": "tabby-scp-plus",
-  "version": "0.3.1",
+  "version": "0.3.2",
   "author": "Tabby SCP Plus contributors",
   "description": "A two-pane SCP and SFTP file manager, text editor and directory synchronizer for Tabby desktop",
   "keywords": ["tabby-plugin", "scp", "sftp", "ssh", "file-transfer"],
