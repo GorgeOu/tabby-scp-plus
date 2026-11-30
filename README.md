@@ -2,18 +2,24 @@
 
 在 Tabby 的 SSH 标签页中打开双栏文件管理器，左侧浏览本机，右侧浏览服务器。可选 SCP 或 SFTP，两种模式都支持传输、文件管理、编辑、校验和同步。有活动的 SSH 连接时，插件会复用这条已认证的连接。
 
+[版本记录](CHANGELOG.md) · [提交问题](https://github.com/GorgeOu/tabby-scp-plus/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
+
 ## 安装与升级
 
-1. [下载 v0.3.2 安装包](downloads/tabby-scp-plus-0.3.2.tgz)，或按下文从源码构建。
+1. [下载 v0.3.3 安装包](https://raw.githubusercontent.com/GorgeOu/tabby-scp-plus/main/downloads/tabby-scp-plus-0.3.3.tgz)。要校验下载文件，可将其 SHA-256 与[仓库校验清单](https://github.com/GorgeOu/tabby-scp-plus/blob/main/downloads/SHA256SUMS)中的同名条目比对。
 2. 在 Tabby 中打开 **设置 → 插件 → 打开插件目录**，然后完全退出 Tabby。
 3. 将压缩包内的 `package` 文件夹放到插件目录的 `node_modules` 下，并改名为 `tabby-scp-plus`。升级时替换这个同名插件文件夹。最终应该能找到 `node_modules/tabby-scp-plus/package.json` 和相邻的 `dist` 文件夹。
 4. 重启 Tabby，连接 SSH。点击顶部工具栏的双向箭头 **SCP / SFTP 文件传输**，或右键 SSH 标签页选择 **打开 SCP 文件传输** 或 **打开 SFTP 文件传输**。分屏时使用当前聚焦的 SSH 窗格。
+
+![Tabby 中的双栏文件管理器。远程面板显示大小和修改时间，下方队列显示拖放上传已完成。](docs/workspace.png)
 
 ## 选择传输协议
 
 在文件管理器顶部的 **传输协议** 中选择 **SCP** 或 **SFTP**。工具栏首次打开时默认使用 SCP，以后会按 SSH 配置和账号记住上次成功打开远程目录时使用的协议。对只开放 SFTP 的账号，可以从 SSH 标签页右键菜单直接进入 SFTP。如果服务器已关闭终端，插件会使用该 SSH 配置，由 Tabby 验证服务器身份并建立文件传输会话。
 
 SFTP 模式通过服务器的 `sftp` 子系统浏览和修改文件，初始位置 `~` 表示 SFTP 登录目录，也可在地址栏输入服务器允许访问的绝对路径。切换协议会重新读取远程面板。两种模式各自保存远程书签。队列中已有任务及其重试始终使用入队时显示的协议。
+
+**协议怎么选？** 已经登录 SSH 并且服务器启用了 SFTP 子系统时，可以直接选择 SFTP，复用当前登录。只有传统 `scp` 和 shell 的设备（如部分 OpenWrt 固件）可以使用 SCP。
 
 ## 文件管理
 
@@ -70,5 +76,9 @@ npm pack
 ```
 
 自动化测试覆盖 SCP 和 SFTP 文件操作，SCP 互操作测试使用 POSIX 开发机上的 OpenSSH `scp`。SFTP 桌面验证使用 Tabby 的 russh 后端和 OpenSSH `sftp-server`。开发时也可以从项目目录运行 `TABBY_PLUGINS="$PWD" tabby` 加载已构建的插件。
+
+## 许可与致谢
+
+本项目以 MIT 许可证发布。分发源码或插件时，请随附版权声明和许可原文。[MIT 许可证](LICENSE)
 
 SCP 协议处理、文件管理、编辑器和同步均为独立实现。交互参考了 WinSCP 的 Commander 双栏及同步清单，以及 Tabby SFTP Plus 的双栏操作。[WinSCP 双栏界面](https://winscp.net/eng/docs/ui_commander) · [WinSCP 目录同步](https://winscp.net/eng/docs/task_synchronize_full) · [Tabby SFTP Plus](https://github.com/10D24D/Tabby-SFTP-Plus) · [Tabby 插件接口](https://github.com/Eugeny/tabby/blob/v1.0.238/HACKING.md#plugins)
