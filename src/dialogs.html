@@ -1,0 +1,57 @@
+<dialog #modal [attr.aria-label]="title" [class.wide]="action === 'sync' || action === 'edit'" (cancel)="onCancel($event)" (close)="closed()">
+    <header><h1>{{ title }}</h1><button type="button" class="close-dialog" aria-label="关闭对话框" (click)="dismiss()" [disabled]="busy && !cancellable">×</button></header>
+    <ng-container *ngIf="modal.open || endpoint">
+        <p class="location" *ngIf="action !== 'sync'">{{ endpoint.side === 'local' ? '本地' : '远程' }} · {{ directory }}</p>
+        <form *ngIf="needsName" (submit)="$event.preventDefault(); submitAction()">
+            <p *ngIf="items.length" class="item-summary">{{ first?.name }}<span *ngIf="items.length > 1"> 等 {{ items.length }} 项</span></p>
+            <label>{{ action === 'copy' || action === 'move' ? (items.length > 1 ? '目标目录' : '目标目录或新路径') : '名称' }}
+                <input autofocus #nameInput [value]="field" (input)="field = nameInput.value" [disabled]="busy || offline" required autocomplete="off" spellcheck="false">
+            </label>
+            <footer><button type="button" (click)="dismiss()" [disabled]="busy">取消</button><button type="submit" class="primary" [disabled]="!field || busy || offline">{{ action === 'create' || action === 'mkdir' ? '创建' : '确定' }}</button></footer>
+        </form>
+        <ng-container *ngIf="action === 'remove'">
+            <p>将永久删除以下 {{ items.length }} 项，文件夹中的内容也会删除。</p>
+            <ul class="names"><li *ngFor="let item of items">{{ item.name }}</li></ul>
+            <footer><button type="button" autofocus (click)="dismiss()" [disabled]="busy">取消</button><button type="button" class="danger" (click)="submitAction()" [disabled]="busy || offline">确认删除</button></footer>
+        </ng-container>
+        <ng-container *ngIf="action === 'properties' && first as item">
+            <dl><dt>名称</dt><dd>{{ item.name }}</dd><dt>大小</dt><dd>{{ item.size === null ? '未知' : item.size + ' B' }}</dd>
+                <dt>修改时间</dt><dd>{{ item.mtime === null ? '未知' : (item.mtime * 1000 | date:'yyyy-MM-dd HH:mm:ss') }}</dd>
+                <dt *ngIf="item.kind === 'file'">SHA-256</dt><dd *ngIf="item.kind === 'file'"><code *ngIf="hash">{{ hash }}</code><button type="button" *ngIf="!hash" (click)="calculateHash()" [disabled]="busy || offline">计算校验值</button></dd></dl>
+            <label *ngIf="showMode">权限（八进制）<input #perm maxlength="3" [value]="permission" (input)="permission = perm.value" [disabled]="busy || offline"></label>
+            <footer><button type="button" (click)="dismiss()">关闭</button><button type="button" class="primary" *ngIf="showMode" (click)="submitAction()" [disabled]="busy || offline || permission.length !== 3">应用权限</button></footer>
+        </ng-container>
+        <ng-container *ngIf="action === 'edit'">
+            <div class="editor-title"><strong>{{ first?.name }}</strong><small *ngIf="doc">UTF-8{{ doc.bom ? ' BOM' : '' }} · {{ doc.eol === '\r\n' ? 'CRLF' : 'LF' }}{{ dirty ? ' · 未保存' : '' }}</small></div>
+            <textarea *ngIf="doc" #buffer autofocus aria-label="文件内容" spellcheck="false" [value]="text" (input)="text = buffer.value; status = ''" [readOnly]="busy"></textarea>
+            <p *ngIf="!doc && busy">正在读取文件…</p>
+            <footer><button type="button" (click)="reload()" [disabled]="busy || offline">重新加载</button><button type="button" (click)="dismiss()" [disabled]="busy && !cancellable">关闭</button>
+                <button type="button" class="primary" (click)="save()" [disabled]="!dirty || busy || offline">保存</button></footer>
+            <div class="confirm" *ngIf="discard"><span>放弃未保存的修改？</span><button type="button" (click)="discard = undefined">继续编辑</button><button type="button" class="danger" (click)="abandon()">放弃修改</button></div>
+        </ng-container>
+        <ng-container *ngIf="action === 'sync'">
+            <dl class="roots"><dt>本地</dt><dd>{{ localRoot }}</dd><dt>远程</dt><dd>{{ remoteRoot }}</dd></dl>
+            <div class="options"><label>同步方向<select #dirSelect [value]="mode" (change)="syncOptions($any(dirSelect.value), mirror)" [disabled]="busy">
+                <option value="upload">本地 → 远程</option><option value="download">远程 → 本地</option><option value="both">双向 · 使用较新版本</option></select></label>
+                <label class="check"><input #mirrorCheck type="checkbox" [checked]="mirror" [disabled]="busy || mode === 'both'" (change)="syncOptions(mode, mirrorCheck.checked)">镜像删除目标端多余条目</label>
+                <button type="button" (click)="compare()" [disabled]="busy || offline">{{ plan ? '重新比较' : '比较目录' }}</button></div>
+            <ng-container *ngIf="plan">
+                <p *ngIf="!plan.rows.length" class="notice" role="status">目录内容一致。</p>
+                <ng-container *ngIf="plan.rows.length">
+                    <div class="review-info">{{ plan.rows.length }} 项差异 · 已选 {{ selectedRows.length }} 项</div>
+                    <ul class="diffs"><li *ngFor="let row of plan.rows">
+                        <label class="check"><input type="checkbox" #chosen [checked]="row.selected" [disabled]="row.action === 'blocked' || (row.action === 'choose' && !row.choice)" (change)="row.selected = chosen.checked">
+                            <span>{{ row.relative }}</span></label><span class="reason">{{ row.reason }}</span>
+                        <select *ngIf="row.action === 'choose'" #choice [attr.aria-label]="row.relative + '的同步方向'" [value]="row.choice || ''" (change)="choose(row, choice.value)">
+                            <option value="">跳过</option><option value="upload">上传</option><option value="download">下载</option></select>
+                        <span *ngIf="row.action !== 'choose'" [class.delete-text]="row.action.startsWith('remove')">{{ actionLabel(row) }}</span>
+                    </li></ul>
+                    <label class="check delete-text" *ngIf="hasDeletions"><input #ack type="checkbox" [checked]="allowDelete" (change)="allowDelete = ack.checked">确认删除预览中勾选的目标条目</label>
+                </ng-container>
+            </ng-container>
+            <footer><button type="button" (click)="dismiss()">{{ busy ? '取消比较' : '关闭' }}</button><button type="button" class="primary" (click)="applySync()" [disabled]="busy || offline || !selectedRows.length || (hasDeletions && !allowDelete)">加入队列</button></footer>
+        </ng-container>
+        <p *ngIf="status" class="notice" role="status">{{ status }}</p>
+        <p *ngIf="error" class="error" role="alert">{{ error }}</p>
+    </ng-container>
+</dialog>

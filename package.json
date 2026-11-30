@@ -1,0 +1,35 @@
+{
+  "name": "tabby-scp-plus",
+  "version": "0.3.0",
+  "author": "Tabby SCP Plus contributors",
+  "description": "A two-pane SCP and SFTP file manager, text editor and directory synchronizer for Tabby desktop",
+  "keywords": ["tabby-plugin", "scp", "sftp", "ssh", "file-transfer"],
+  "main": "dist/index.js",
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsc && node scripts/copy-assets.cjs",
+    "typecheck": "tsc --noEmit",
+    "test": "npm run build && node --test",
+    "prepack": "npm run build"
+  },
+  "peerDependencies": {
+    "@angular/common": "^15",
+    "@angular/core": "^15",
+    "tabby-core": "*",
+    "tabby-ssh": "*"
+  },
+  "peerDependenciesMeta": {
+    "@angular/common": { "optional": true },
+    "@angular/core": { "optional": true },
+    "tabby-core": { "optional": true },
+    "tabby-ssh": { "optional": true }
+  },
+  "devDependencies": {
+    "@angular/common": "15.2.10",
+    "@angular/core": "15.2.10",
+    "@types/node": "18.19.39",
+    "tabby-core": "1.0.231-nightly.0",
+    "tabby-ssh": "1.0.231-nightly.0",
+    "typescript": "4.9.5"
+  }
+}
