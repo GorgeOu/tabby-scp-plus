@@ -1,10 +1,11 @@
+import { t, uiLanguage, type MessageKey } from './i18n'
 import { ChangeDetectorRef, Component, Inject, Injector, NgZone, type OnInit, ViewChild } from '@angular/core'
 import { readFileSync } from 'node:fs'
 import { realpath } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import * as path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { BaseTabComponent, PlatformService } from 'tabby-core'
+import { BaseTabComponent, LocaleService, PlatformService } from 'tabby-core'
 import type { SSHTabComponent } from 'tabby-ssh/typings/components/sshTab.component'
 import { type Exec, sessionExec } from './channel'
 import type { Backend, Protocol } from './backend'
@@ -37,19 +38,21 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
     startPath = '~'
     initialProtocol?: Protocol
     protocol: Protocol = 'SCP'
+    readonly t = t
+    readonly uiLanguage = uiLanguage
     readonly protocolGroup = 'tabby-transfer-' + randomUUID()
-    readonly local = new Pane('local', '本地文件')
-    remote = new Pane('remote', '远程文件')
+    readonly local = new Pane('local')
+    remote = new Pane('remote')
     readonly panes = [this.local, this.remote]
     active = this.local
-    readonly states: Record<State, string> = {
-        waiting: '等待中', running: '传输中', done: '已完成', skipped: '已跳过', failed: '失败', cancelled: '已取消',
+    readonly states: Record<State, MessageKey> = {
+        waiting: 'Waiting', running: 'Transferring', done: 'Completed', skipped: 'Skipped', failed: 'Failed', cancelled: 'Cancelled',
     }
-    readonly actions: { key: FileAction; name: string; icon: string; hotkey?: string }[] = [
-        { key: 'create', name: '新建文件', icon: 'fa-file-medical' }, { key: 'mkdir', name: '新建文件夹', icon: 'fa-folder-plus', hotkey: 'F7' },
-        { key: 'edit', name: '编辑', icon: 'fa-pen', hotkey: 'F4' }, { key: 'rename', name: '重命名', icon: 'fa-i-cursor', hotkey: 'F2' },
-        { key: 'copy', name: '复制到', icon: 'fa-copy' }, { key: 'move', name: '移动到', icon: 'fa-share', hotkey: 'F6' },
-        { key: 'properties', name: '属性', icon: 'fa-info-circle' }, { key: 'remove', name: '删除', icon: 'fa-trash-alt', hotkey: 'F8' },
+    readonly actions: { key: FileAction; name: MessageKey; icon: string; hotkey?: string }[] = [
+        { key: 'create', name: 'New file', icon: 'fa-file-medical' }, { key: 'mkdir', name: 'New folder', icon: 'fa-folder-plus', hotkey: 'F7' },
+        { key: 'edit', name: 'Edit', icon: 'fa-pen', hotkey: 'F4' }, { key: 'rename', name: 'Rename', icon: 'fa-i-cursor', hotkey: 'F2' },
+        { key: 'copy', name: 'Copy to', icon: 'fa-copy' }, { key: 'move', name: 'Move to', icon: 'fa-share', hotkey: 'F6' },
+        { key: 'properties', name: 'Properties', icon: 'fa-info-circle' }, { key: 'remove', name: 'Delete', icon: 'fa-trash-alt', hotkey: 'F8' },
     ]
     readonly entryKey = (_: number, entry: Entry) => entry.name
     queue!: TransferQueue
@@ -75,6 +78,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         super(injector)
         this.platform = injector.get(PlatformService)
         this.zone = injector.get(NgZone)
+        this.subscribeUntilDestroyed(injector.get(LocaleService).localeChanged$, () => this.changes.markForCheck())
     }
 
     ngOnInit(): void {
@@ -85,7 +89,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         const client = this.connection.ssh
         this.scp = sessionExec(client)
         this.sftp = new SftpFiles(async () => {
-            if (typeof client?.activateSFTP !== 'function') { throw new Error('当前 SSH 后端不支持 SFTP 通道') }
+            if (typeof client?.activateSFTP !== 'function') { throw new Error(t('This SSH backend does not support SFTP channels')) }
             return client.activateSFTP(await client.openSessionChannel())
         })
         this.queue = new TransferQueue(this.scp, () => this.redraw(), job => this.onFinished(job))
@@ -95,7 +99,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         this.openRemote()
         this.subscribeUntilDestroyed(this.connection.willDestroy$, () => {
             this.connected = false; this.remote.read?.abort()
-            this.dialogs?.disconnect(); this.queue.stop('SSH 连接已断开'); this.redraw()
+            this.dialogs?.disconnect(); this.queue.stop(t('SSH disconnected')); this.redraw()
         })
         void this.navigate(this.local, homedir())
     }
@@ -117,7 +121,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         if (this.remote.path) { this.lastPaths.set(this.protocol, this.remote.path) }
         const wasActive = this.active === this.remote
         this.protocol = protocol
-        this.remote = new Pane('remote', '远程文件')
+        this.remote = new Pane('remote')
         this.panes[1] = this.remote
         if (wasActive) { this.active = this.remote }
         this.openRemote()
@@ -144,7 +148,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
                 }
             }
         } catch (e) {
-            if (!read.signal.aborted) { pane.error = `无法打开「${target}」：${e instanceof Error ? e.message : e}`; pane.draft = pane.path || target }
+            if (!read.signal.aborted) { pane.error = t('Could not open “{path}”: {error}', { path: target, error: e instanceof Error ? e.message : String(e) }); pane.draft = pane.path || target }
         } finally {
             if (pane.read === read) { pane.loading = false; this.redraw() }
         }
@@ -224,7 +228,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
                 const requests: Request[] = []
                 for (const file of Array.from(event.dataTransfer.files)) {
                     const src: string = utils?.getPathForFile?.(file) || (file as File & { path?: string }).path || ''
-                    if (!path.isAbsolute(src)) { throw new Error('无法取得拖入文件的本地路径') }
+                    if (!path.isAbsolute(src)) { throw new Error(t('Could not get the local path of the dropped file')) }
                     requests.push({ name: path.basename(src), source: src, destination: pane.path, direction: 'upload',
                         policy: this.policy, preserve: this.preserve })
                 }
@@ -236,8 +240,8 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         event.preventDefault(); this.active = pane
         if (!pane.selected.has(entry.name)) { pane.selected = new Set([entry.name]) }
         void this.platform.popupContextMenu([
-            { label: pane === this.local ? '上传所选' : '下载所选', enabled: this.canTransfer(pane), click: () => this.transfer(pane) },
-            ...this.actions.map(a => ({ label: a.name, enabled: this.available(a.key, pane), click: () => this.act(a.key, pane) })),
+            { label: pane === this.local ? t('Upload selected') : t('Download selected'), enabled: this.canTransfer(pane), click: () => this.transfer(pane) },
+            ...this.actions.map(a => ({ label: t(a.name), enabled: this.available(a.key, pane), click: () => this.act(a.key, pane) })),
         ], event)
     }
     key(event: KeyboardEvent): void {
@@ -263,7 +267,7 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
     }
     private onFinished(job: Transfer): void {
         if (this.disposed) { return }
-        this.announcement = job.name + '，' + this.states[job.state]
+        this.announcement = t('{name}, {state}', { name: job.name, state: t(this.states[job.state]) })
         if (job.direction === 'upload' && job.protocol !== this.protocol) { return }
         const pane = job.direction === 'upload' ? this.remote : this.local
         clearTimeout(this.refreshTimers.get(pane))
@@ -273,12 +277,12 @@ export class ScpWorkspace extends BaseTabComponent implements OnInit {
         const units = ['B', 'KiB', 'MiB', 'GiB', 'TiB']
         let n = size, unit = 0
         while (n >= 1024 && unit < units.length - 1) { n /= 1024; unit++ }
-        return n.toLocaleString(undefined, { maximumFractionDigits: unit ? 1 : 0 }) + ' ' + units[unit]
+        return n.toLocaleString(uiLanguage(), { maximumFractionDigits: unit ? 1 : 0 }) + ' ' + units[unit]
     }
     async canClose(): Promise<boolean> {
         if (!this.queue?.pending && !this.dialogs?.dirty && !this.dialogs?.busy) { return true }
-        const result = await this.platform.showMessageBox({ type: 'warning', message: '关闭文件管理器？',
-            detail: '未保存的编辑会丢失，尚未完成的操作会取消。', buttons: ['返回', '关闭'], defaultId: 0, cancelId: 0 })
+        const result = await this.platform.showMessageBox({ type: 'warning', message: t('Close the file manager?'),
+            detail: t('Unsaved edits will be lost and unfinished operations will be cancelled.'), buttons: [t('Go back'), t('Close')], defaultId: 0, cancelId: 0 })
         return result.response === 1
     }
     destroy(skipDestroyedEvent = false): void {

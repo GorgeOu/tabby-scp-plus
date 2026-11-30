@@ -11,6 +11,9 @@ const { listLocal, listRemote, remoteEntry } = require('../dist/files')
 const { TransferQueue } = require('../dist/queue')
 const { shellQuote } = require('../dist/channel')
 const { readOnly, shellOutput } = require('../dist/control')
+const { setLocale } = require('../dist/i18n')
+
+setLocale('zh-CN')
 
 const scpAvailable = process.platform !== 'win32' && !spawnSync('scp', ['-V']).error
 const interop = { skip: !scpAvailable && 'requires POSIX sh and scp', timeout: 15000 }

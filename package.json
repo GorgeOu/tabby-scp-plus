@@ -1,6 +1,6 @@
 {
   "name": "tabby-scp-plus",
-  "version": "0.3.3",
+  "version": "0.4.0",
   "author": "Tabby SCP Plus contributors",
   "license": "MIT",
   "homepage": "https://github.com/GorgeOu/tabby-scp-plus#readme",
@@ -14,7 +14,7 @@
   "description": "A two-pane SCP and SFTP file manager, text editor and directory synchronizer for Tabby desktop",
   "keywords": ["tabby-plugin", "scp", "sftp", "ssh", "file-transfer"],
   "main": "dist/index.js",
-  "files": ["dist", "CHANGELOG.md", "CONTRIBUTING.md", "docs/workspace.png"],
+  "files": ["dist", "README.en.md", "CHANGELOG.md", "CONTRIBUTING.md", "docs/*.png"],
   "scripts": {
     "build": "tsc && node scripts/copy-assets.cjs",
     "typecheck": "tsc --noEmit",

@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { collator, type Directory, type Entry, type Side } from './files'
 
 type SortKey = 'name' | 'size' | 'mtime'
@@ -17,10 +18,8 @@ export class Pane {
     index = -1
     bookmarks: string[] = []
     private bookmarkKey = ''
-    constructor(
-        readonly side: Side,
-        readonly label: string,
-    ) {}
+    constructor(readonly side: Side) {}
+    get label(): string { return t(this.side === 'local' ? 'Local files' : 'Remote files') }
 
     initBookmarks(key: string): void {
         this.bookmarkKey = 'tabby-scp-plus.bookmarks.' + key
@@ -44,7 +43,7 @@ export class Pane {
         try {
             localStorage.setItem(this.bookmarkKey, JSON.stringify(this.bookmarks))
         } catch {
-            this.error = '书签仅在当前窗口保留'
+            this.error = t('Bookmarks will only be kept in this window')
         }
     }
 

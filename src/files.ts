@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { lstat, readdir } from 'node:fs/promises'
 import * as path from 'node:path'
 import { checkAbort, type Exec, IncompleteReply, shellQuote } from './channel'
@@ -31,11 +32,11 @@ export function childPath(side: Side, parent: string, name: string): string {
     const paths = pathsFor(side)
     if ((!paths.isAbsolute(parent) && !(side === 'remote' && homePath(parent))) ||
         !name || name === '.' || name === '..' || name.includes('/') || name.includes('\0')) {
-        throw new Error('请输入单个文件名或文件夹名')
+        throw new Error(t('Enter a single file or folder name'))
     }
     if (side === 'local' && process.platform === 'win32' && (/[<>:"\\|?*]|[. ]$/u.test(name) || /\p{Cc}/u.test(name) ||
         /^(con|conin\$|conout\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/iu.test(name))) {
-        throw new Error('此名称无法保存到 Windows')
+        throw new Error(t('This name cannot be saved on Windows'))
     }
     return paths.join(parent, name)
 }
@@ -166,7 +167,7 @@ function parseRecords(data: Buffer, listing: boolean): Directory {
     const entries: Entry[] = []
     const names = new Set<string>()
     const kinds: Record<string, EntryKind> = { f: 'file', d: 'directory', l: 'link', o: 'other' }
-    const invalid = () => new IncompleteReply('远端目录记录不完整')
+    const invalid = () => new IncompleteReply(t('Incomplete remote directory records'))
     const line = (): string => {
         const stop = data.indexOf(10, offset)
         if (stop < 0 || stop - offset > 256) { throw invalid() }
@@ -217,19 +218,19 @@ function records(exec: Exec, script: string, listing: boolean, signal: AbortSign
 
 export async function listRemote(exec: Exec, dir: string, signal: AbortSignal): Promise<Directory> {
     const target = dir === '~' ? '"$HOME"' : dir.startsWith('~/') ? '"$HOME"/' + shellQuote(dir.slice(2)) : shellQuote(dir)
-    if (!dir.startsWith('/') && dir !== '~' && !dir.startsWith('~/')) { throw new Error('请输入绝对路径或 ~/ 路径') }
+    if (!dir.startsWith('/') && dir !== '~' && !dir.startsWith('~/')) { throw new Error(t('Enter an absolute path or a path starting with ~/')) }
     return records(exec, `CDPATH=; cd -P ${target} || exit 1
-[ -r . ] && [ -x . ] || { echo '无法读取远程目录' >&2; exit 1; }
+[ -r . ] && [ -x . ] || { echo ${shellQuote(t('Could not read the remote folder'))} >&2; exit 1; }
 ${describe}
 printf 'P %s\\n%s\\n' "\${#PWD}" "$PWD"
 for f in ./* ./.[!.]* ./..?*; do describe "$f" "\${f#./}" || exit 1; done`, true, signal)
 }
 
 export async function remoteEntry(exec: Exec, absolute: string, signal: AbortSignal): Promise<Entry | null> {
-    if (!path.posix.isAbsolute(absolute)) { throw new Error('请输入远程绝对路径') }
+    if (!path.posix.isAbsolute(absolute)) { throw new Error(t('Enter an absolute remote path')) }
     const name = path.posix.basename(absolute) || 'root'
     const { entries } = await records(exec, `p=${shellQuote(absolute)}
-[ -x ${shellQuote(path.posix.dirname(absolute))} ] || { echo '无法访问父目录' >&2; exit 1; }
+[ -x ${shellQuote(path.posix.dirname(absolute))} ] || { echo ${shellQuote(t('Could not access the parent folder'))} >&2; exit 1; }
 ${describe}
 describe "$p" ${shellQuote(name)} || exit 1`, false, signal)
     return entries[0] ?? null

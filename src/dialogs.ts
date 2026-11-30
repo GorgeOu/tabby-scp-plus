@@ -1,3 +1,4 @@
+import { t, type MessageKey } from './i18n'
 import {
     ChangeDetectorRef,
     Component,
@@ -19,16 +20,16 @@ import type { Request } from './transfer'
 
 export type FileAction = 'create' | 'mkdir' | 'rename' | 'copy' | 'move' | 'remove' | 'properties' | 'edit'
 const titles = {
-    create: '新建文件',
-    mkdir: '新建文件夹',
-    rename: '重命名',
-    copy: '复制到',
-    move: '移动到',
-    remove: '删除所选条目',
-    properties: '属性',
-    edit: '文本编辑器',
-    sync: '比较与同步',
-}
+    create: 'New file',
+    mkdir: 'New folder',
+    rename: 'Rename',
+    copy: 'Copy to',
+    move: 'Move to',
+    remove: 'Delete selected items',
+    properties: 'Properties',
+    edit: 'Text editor',
+    sync: 'Compare and sync',
+} as const
 
 @Component({
     selector: 'scp-dialogs',
@@ -39,7 +40,7 @@ export class ManagerDialogs {
     @ViewChild('modal', { static: true }) private modal!: ElementRef<HTMLDialogElement>
     @Output() refreshed = new EventEmitter<void>()
     @Output() queued = new EventEmitter<Request[]>()
-    readonly titles = titles
+    readonly t = t
     action: FileAction | 'sync' = 'create'
     endpoint!: Endpoint
     directory = ''
@@ -53,7 +54,8 @@ export class ManagerDialogs {
     cancellable = false
     offline = false
     error = ''
-    status = ''
+    status: MessageKey | '' = ''
+    comparing = ''
     discard?: 'close' | 'reload'
     localRoot = ''
     remoteRoot = ''
@@ -75,7 +77,7 @@ export class ManagerDialogs {
     }
     get isOpen(): boolean { return !!this.modal?.nativeElement.open }
     get title(): string {
-        return titles[this.action]
+        return t(titles[this.action])
     }
     get first(): Entry | undefined {
         return this.items[0]
@@ -188,7 +190,7 @@ export class ManagerDialogs {
             const fs = this.endpoint,
                 base = this.directory
             if (this.needsName && !this.field) {
-                throw new Error('请输入名称或目标路径')
+                throw new Error(t('Enter a name or destination path'))
             }
             if (this.action === 'mkdir' || this.action === 'create') {
                 const target = fs.child(base, this.field)
@@ -201,7 +203,7 @@ export class ManagerDialogs {
                 await fs.move(this.pathOf(this.items[0]), fs.child(base, this.field), signal)
             } else if (this.action === 'properties') {
                 if (!/^[0-7]{3}$/u.test(this.permission)) {
-                    throw new Error('权限需要三个八进制数字，例如 644')
+                    throw new Error(t('Enter three octal digits for permissions, for example 644'))
                 }
                 await fs.permissions(this.pathOf(this.items[0]), parseInt(this.permission, 8), signal)
             } else {
@@ -211,7 +213,7 @@ export class ManagerDialogs {
                     target = fs.resolve(base, this.field)
                     isDir = (await fs.stat(target, signal))?.kind === 'directory'
                     if (this.items.length > 1 && !isDir) {
-                        throw new Error('多选操作的目标必须是已有目录')
+                        throw new Error(t('Choose an existing destination folder for multiple items'))
                     }
                 }
                 const initialCount = this.items.length
@@ -224,7 +226,7 @@ export class ManagerDialogs {
                             now.kind !== item.kind ||
                             (item.kind === 'file' && (item.size !== now.size || item.mtime !== now.mtime))
                         ) {
-                            throw new Error('所选条目已变化，请刷新后重试：' + item.name)
+                            throw new Error(t('The selected item changed. Refresh and try again: {name}', { name: item.name }))
                         }
                         if (this.action === 'remove') {
                             await fs.remove(from, signal, item.kind === 'directory' ? 'tree' : 'leaf')
@@ -275,7 +277,7 @@ export class ManagerDialogs {
         const doc = this.doc
         await this.perform(async signal => {
             this.doc = await saveText(this.endpoint, doc, this.text, signal)
-            this.status = '已保存'
+            this.status = 'Saved'
             this.refreshed.emit()
         })
     }
@@ -299,7 +301,7 @@ export class ManagerDialogs {
         this.plan = undefined
         this.allowDelete = false
         await this.perform(async signal => {
-            this.status = '正在扫描目录…'
+            this.status = 'Scanning folders…'
             this.draw()
             let last = 0
             const plan = await compareDirectories(
@@ -312,7 +314,8 @@ export class ManagerDialogs {
                 relative => {
                     if (Date.now() - last > 180) {
                         last = Date.now()
-                        this.status = '正在比较 ' + relative
+                        this.comparing = relative
+                        this.status = 'Comparing {path}'
                         this.draw()
                     }
                 },
@@ -326,19 +329,19 @@ export class ManagerDialogs {
 
     actionLabel(row: Difference): string {
         if (row.action === 'blocked') {
-            return '手动处理'
+            return t('Resolve manually')
         }
         if (row.action === 'choose') {
-            return '选择方向'
+            return t('Choose direction')
         }
         if (row.action === 'removeLocal') {
-            return '删除本地'
+            return t('Delete locally')
         }
         if (row.action === 'removeRemote') {
-            return '删除远程'
+            return t('Delete remotely')
         }
         const directory = (row.local ?? row.remote)?.kind === 'directory'
-        return row.action === 'upload' ? (directory ? '新建远程目录' : '上传') : directory ? '新建本地目录' : '下载'
+        return row.action === 'upload' ? (directory ? t('Create remote folder') : t('Upload')) : directory ? t('Create local folder') : t('Download')
     }
 
     choose(row: Difference, choice: string): void {
@@ -364,7 +367,7 @@ export class ManagerDialogs {
         }
         this.offline = true
         this.work?.abort()
-        this.error = 'SSH 连接已断开'
+        this.error = t('SSH disconnected')
         this.draw()
     }
 

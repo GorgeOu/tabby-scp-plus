@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { open, unlink } from 'node:fs/promises'
@@ -42,7 +43,7 @@ export interface SftpClient {
 /** The host exposes the login directory through ".". Keep "~" as its visible, stable anchor. */
 function wire(path: string): string {
     if (path.includes('\0') || (!homePath(path) && !posix.isAbsolute(path)) || resolveRemote('/', path) !== path) {
-        throw new Error('请输入远程绝对路径或 ~/ 路径')
+        throw new Error(t('Enter an absolute remote path or a path starting with ~/'))
     }
     return path === '~' ? '.' : path.startsWith('~/') ? './' + path.slice(2) : path
 }
@@ -69,7 +70,7 @@ async function inspect(api: SftpClient, dir: string): Promise<Entry[]> {
         }
         child(dir, row.name)
         if (seen.has(row.name)) {
-            throw new Error('SFTP 目录包含重复文件名')
+            throw new Error(t('The SFTP folder contains duplicate filenames'))
         }
         seen.add(row.name)
         result.push(entry(row.name, row.metadata))
@@ -122,11 +123,11 @@ async function streamFile(
 ): Promise<Entry> {
     const initial = await info(api, path)
     if (initial?.kind !== 'file' || initial.size === null) {
-        throw new Error('请选择有有效大小的远程普通文件')
+        throw new Error(t('Select a regular remote file with a valid size'))
     }
     const size = initial.size
     if (maxBytes !== undefined && size > maxBytes) {
-        throw new Error('文件超过编辑器大小限制')
+        throw new Error(t('The file exceeds the editor size limit'))
     }
     await withFile(api, path, READ, async file => {
         let done = 0
@@ -139,12 +140,12 @@ async function streamFile(
             }
             done += buf.byteLength
             if (done > size) {
-                throw new Error('远程文件在读取期间变大，请重试')
+                throw new Error(t('The remote file grew while being read. Try again.'))
             }
             await consume(buf, done, size)
         }
         if (done !== size) {
-            throw new Error('远程文件在读取期间变短，请重试')
+            throw new Error(t('The remote file became shorter while being read. Try again.'))
         }
     })
     checkAbort(signal)
@@ -166,7 +167,7 @@ async function removeEntry(api: SftpClient, path: string, removal: Removal, sign
     }
     if (removal === 'tree') {
         if ((await info(api, path))?.kind !== 'directory') {
-            throw new Error('目录已变化：' + path)
+            throw new Error(t('The folder changed: {path}', { path }))
         }
         for (const item of await inspect(api, path)) {
             await removeEntry(api, child(path, item.name), item.kind === 'directory' ? 'tree' : 'leaf', signal)
@@ -197,7 +198,7 @@ async function stage(api: SftpClient, parent: string, fn: (dir: string, item: st
             await api.removeDirectory(wire(dir))
         } catch (error) {
             if (completed) {
-                throw new Error('操作已完成，清理临时目录失败：' + dir + ' (' + String(error) + ')')
+                throw new Error(t('The operation completed, but the temporary folder could not be removed: {path} ({error})', { path: dir, error: String(error) }))
             }
         }
     }
@@ -215,16 +216,16 @@ async function publish(
     const current = await info(api, target)
     if (!current) {
         if (options.expectedDigest) {
-            throw new Error('目标文件已变化，请重新加载或比较')
+            throw new Error(t('The destination file changed. Reload it or compare again.'))
         }
         checkAbort(signal)
         return api.rename(wire(item), wire(target))
     }
     if (!options.overwrite) {
-        throw new Error('远程已存在同名文件或目录')
+        throw new Error(t('A remote file or folder with this name already exists'))
     }
     if (current.kind !== 'file') {
-        throw new Error('只能覆盖普通文件')
+        throw new Error(t('Only regular files can be overwritten'))
     }
     // SFTP v3 RENAME requires a free target. Move the original aside and restore it on a failed commit.
     const previous = child(dir, 'previous')
@@ -234,7 +235,7 @@ async function publish(
             (await info(api, previous))?.kind !== 'file' ||
             (options.expectedDigest && (await hashFile(api, previous, signal)) !== options.expectedDigest)
         ) {
-            throw new Error('目标文件已变化，请重新加载或比较')
+            throw new Error(t('The destination file changed. Reload it or compare again.'))
         }
         checkAbort(signal)
         await api.rename(wire(item), wire(target))
@@ -242,7 +243,7 @@ async function publish(
         try {
             await api.rename(wire(previous), wire(target))
         } catch {
-            throw new Error('无法恢复原文件，备份位于 ' + previous)
+            throw new Error(t('Could not restore the original file. The backup is at {path}', { path: previous }))
         }
         throw error
     }
@@ -258,14 +259,14 @@ export class SftpFiles implements SftpBackend {
     private async client(signal: AbortSignal): Promise<SftpClient> {
         checkAbort(signal)
         if (this.closed) {
-            throw new Error('SFTP 文件管理器已关闭')
+            throw new Error(t('The SFTP file manager is closed'))
         }
         if (!this.opening) {
             const pending = this.connect()
                 .then(api => {
                     if (this.closed) {
                         void api.close().catch(() => {})
-                        throw new Error('SFTP 文件管理器已关闭')
+                        throw new Error(t('The SFTP file manager is closed'))
                     }
                     let subscription: { unsubscribe(): void } | undefined
                     subscription = api.closed$?.subscribe(() => {
@@ -280,7 +281,7 @@ export class SftpFiles implements SftpBackend {
                     if (this.opening === pending) {
                         this.opening = undefined
                     }
-                    throw new Error('无法打开 SFTP 子系统：' + (error instanceof Error ? error.message : String(error)))
+                    throw new Error(t('Could not open the SFTP subsystem: {error}', { error: error instanceof Error ? error.message : String(error) }))
                 })
             this.opening = pending
         }
@@ -297,7 +298,7 @@ export class SftpFiles implements SftpBackend {
     ): Promise<void> {
         checkAbort(signal)
         if (this.closed) {
-            throw new Error('SFTP 文件管理器已关闭')
+            throw new Error(t('The SFTP file manager is closed'))
         }
         const pending = stage(api, parent, work)
         this.writes.add(pending)
@@ -357,7 +358,7 @@ export class SftpFiles implements SftpBackend {
         try {
             const initial = await file.stat()
             if (!initial.isFile() || !Number.isSafeInteger(initial.size)) {
-                throw new Error('请选择本地普通文件')
+                throw new Error(t('Select a regular local file'))
             }
             await this.stagedWrite(api, directory, signal, async (dir, item) => {
                 const hash = options.sourceDigest ? createHash('sha256') : null
@@ -373,7 +374,7 @@ export class SftpFiles implements SftpBackend {
                         }
                         sent += bytesRead
                         if (sent > initial.size) {
-                            throw new Error('本地源文件在上传期间变化')
+                            throw new Error(t('The local source file changed during upload'))
                         }
                         const chunk = buffer.subarray(0, bytesRead)
                         hash?.update(chunk)
@@ -381,7 +382,7 @@ export class SftpFiles implements SftpBackend {
                         progress(sent, initial.size)
                     }
                     if (sent !== initial.size || (hash && hash.digest('hex') !== options.sourceDigest)) {
-                        throw new Error('源文件已经变化，请重新比较')
+                        throw new Error(t('The source file changed. Compare again.'))
                     }
                 })
                 await setMode(api, item, (options.mode ?? (options.preserve ? initial.mode : 0o600)) & 0o777)
@@ -403,7 +404,7 @@ export class SftpFiles implements SftpBackend {
         const api = await this.client(signal)
         const existing = await localEntry(target)
         if (existing && (!options.overwrite || existing.kind !== 'file')) {
-            throw new Error('本地已存在同名文件或目录')
+            throw new Error(t('A local file or folder with this name already exists'))
         }
         const temp = childPath('local', directory, '.tabby-sftp-' + randomUUID() + '.part')
         const file = await open(temp, 'wx', 0o600)
@@ -424,7 +425,7 @@ export class SftpFiles implements SftpBackend {
                     options.maxBytes,
                 )
                 if (hash && hash.digest('hex') !== options.sourceDigest) {
-                    throw new Error('源文件已经变化，请重新比较')
+                    throw new Error(t('The source file changed. Compare again.'))
                 }
                 if (options.preserve) {
                     if (sourceInfo.mode !== null) {
@@ -451,7 +452,7 @@ export class SftpFiles implements SftpBackend {
         const api = await this.client(signal)
         const root = await info(api, from)
         if (!root) {
-            throw new Error('源条目已不存在')
+            throw new Error(t('The source item no longer exists'))
         }
         // Finish inventory before creating the staging directory, even when paths alias the same tree.
         const inventory: { relative: string; item: Entry }[] = [{ relative: '', item: root }]
@@ -460,13 +461,13 @@ export class SftpFiles implements SftpBackend {
             if (item.kind === 'directory') {
                 const path = relative ? posix.join(from, relative) : from
                 if ((await info(api, path))?.kind !== 'directory') {
-                    throw new Error('源目录已变化')
+                    throw new Error(t('The source folder changed'))
                 }
                 for (const nested of await inspect(api, path)) {
                     inventory.push({ relative: posix.join(relative, nested.name), item: nested })
                 }
             } else if (item.kind !== 'file') {
-                throw new Error('SFTP 同端复制支持普通文件和目录，遇到链接或特殊条目：' + item.name)
+                throw new Error(t('SFTP copies regular files and folders. A link or special item was found: {name}', { name: item.name }))
             }
         }
         await this.stagedWrite(api, posix.dirname(to), signal, async (_dir, staged) => {

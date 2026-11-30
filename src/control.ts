@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { randomUUID } from 'node:crypto'
 import { checkAbort, type Exec, IncompleteReply, withProcess } from './channel'
 
@@ -34,7 +35,7 @@ fi`
         const append = (data: Buffer) => {
             if (!data.length) { return }
             bytes += data.length
-            if (bytes > limit) { throw new Error('远端响应过长，请直接打开子目录') }
+            if (bytes > limit) { throw new Error(t('The remote response is too large. Open a subfolder directly.')) }
             parts.push(data)
         }
         for await (const chunk of proc.stdout) {
@@ -45,11 +46,11 @@ fi`
                 if (at < 0) {
                     const keep = Math.min(start.length - 1, data.length)
                     skipped += data.length - keep
-                    if (skipped > 65536) { throw new IncompleteReply('SSH 命令缺少起始标记') }
+                    if (skipped > 65536) { throw new IncompleteReply(t('Missing SSH command start marker')) }
                     carry = data.subarray(data.length - keep)
                     continue
                 }
-                if (skipped + at > 65536) { throw new IncompleteReply('SSH 命令起始标记前的输出过长') }
+                if (skipped + at > 65536) { throw new IncompleteReply(t('Too much output before the SSH command start marker')) }
                 started = true
                 data = data.subarray(at + start.length)
             }
@@ -65,14 +66,14 @@ fi`
             const stop = status.indexOf(59) // ';' terminates the numeric exit status.
             if (stop < 0 && status.length <= 3) { carry = data.subarray(at); continue }
             if (stop < 1 || stop > 3 || !/^\d+$/u.test(status.subarray(0, stop).toString('latin1'))) {
-                throw new IncompleteReply('SSH 命令状态不完整')
+                throw new IncompleteReply(t('Incomplete SSH command status'))
             }
             const code = Number(status.subarray(0, stop).toString('latin1'))
             // withProcess closes the channel after this receipt. An already closed peer
             // may never answer a separate EOF request.
-            if (code) { throw new Error('远端命令执行失败（退出码 ' + code + '）') }
+            if (code) { throw new Error(t('Remote command failed (exit code {code})', { code })) }
             return Buffer.concat(parts, bytes)
         }
-        throw new IncompleteReply('SSH 通道在命令回执完整到达前关闭')
+        throw new IncompleteReply(t('The SSH channel closed before the complete command response arrived'))
     })
 }

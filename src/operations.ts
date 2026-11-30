@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { createHash } from 'node:crypto'
 import { constants } from 'node:fs'
 import {
@@ -21,19 +22,19 @@ import { shellOutput } from './control'
 import type { Backend, Removal } from './backend'
 import { childPath, type Entry, homePath, listLocal, listRemote, localEntry, pathsFor, remoteEntry, resolveRemote, type Side } from './files'
 
-export const hashScript = `digest() {
+export const hashScript = (): string => `digest() {
     if command -v sha256sum >/dev/null 2>&1; then h=$(sha256sum < "$1") || return 1
     elif command -v shasum >/dev/null 2>&1; then h=$(shasum -a 256 < "$1") || return 1
     elif command -v openssl >/dev/null 2>&1; then h=$(openssl dgst -sha256 < "$1") || return 1; h=\${h##* }
-    else echo '远端需要 sha256sum、shasum 或 openssl 计算 SHA-256' >&2; return 1; fi
+    else echo ${shellQuote(t('The remote server needs sha256sum, shasum, or openssl to calculate SHA-256'))} >&2; return 1; fi
     printf '%.64s' "$h"
 }`
 
 // A hard link is exclusive. On volumes without links, use mv's no-clobber, exact-target mode.
 // Some mv implementations report success even when -n skips, so check whether the staged name was consumed.
-export const publishNew = `publish_new() {
+export const publishNew = (): string => `publish_new() {
     if ln "$1" . 2>/dev/null; then return 0; fi
-    if [ -e "$2" ] || [ -L "$2" ]; then echo '目标名称已存在' >&2; return 1; fi
+    if [ -e "$2" ] || [ -L "$2" ]; then echo ${shellQuote(t('The destination name already exists'))} >&2; return 1; fi
     mv -nT "$1" "$2" && [ ! -e "$1" ]
 }`
 
@@ -41,7 +42,7 @@ export async function localDigest(absolute: string, signal: AbortSignal): Promis
     const file = await open(absolute, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
     try {
         if (!(await file.stat()).isFile()) {
-            throw new Error('只能校验普通文件')
+            throw new Error(t('Only regular files can be checksummed'))
         }
         const hash = createHash('sha256'),
             buf = Buffer.allocUnsafe(128 * 1024)
@@ -98,7 +99,7 @@ export class Endpoint {
             absolute !== this.paths.resolve(absolute) ||
             this.paths.dirname(absolute) === absolute
         ) {
-            throw new Error('请选择目录中的具体条目')
+            throw new Error(t('Select an item inside the folder'))
         }
     }
 
@@ -132,7 +133,7 @@ export class Endpoint {
                 entry = await this.stat(dir, signal)
             }
             if (entry?.kind !== 'directory') {
-                throw new Error('目录已变化或为符号链接：' + dir)
+                throw new Error(t('The folder changed or is a symbolic link: {path}', { path: dir }))
             }
         }
         return dir
@@ -154,7 +155,7 @@ export class Endpoint {
 umask 077; d=$(mktemp -d ./.tabby-new.XXXXXXXX) || exit 1
 n=${shellQuote(name)}
 trap 'rm -f "$d/$n"; rmdir "$d"' 0
-${publishNew}
+${publishNew()}
 : > "$d/$n" && publish_new "$d/$n" "./$n" && rm -f "$d/$n" && rmdir "$d" && trap - 0`,
             signal,
         )
@@ -165,12 +166,12 @@ ${publishNew}
         checkAbort(signal)
         const item = await this.stat(absolute, signal)
         if (!item) {
-            throw new Error('条目已不存在')
+            throw new Error(t('The item no longer exists'))
         }
         const removal = mode ?? (item.kind === 'directory' ? 'tree' : 'leaf')
         const expectDirectory = removal !== 'leaf'
         if (expectDirectory !== (item.kind === 'directory')) {
-            throw new Error('条目类型已变化，请刷新')
+            throw new Error(t('The item type changed. Refresh the folder.'))
         }
         if (this.side === 'local') {
             if (removal === 'leaf') {
@@ -191,14 +192,14 @@ ${publishNew}
         this.mutable(from)
         this.mutable(to)
         if (await this.stat(to, signal)) {
-            throw new Error('目标名称已存在')
+            throw new Error(t('The destination name already exists'))
         }
         const source = await this.stat(from, signal)
         if (!source) {
-            throw new Error('源条目已不存在')
+            throw new Error(t('The source item no longer exists'))
         }
         if (from === to || (source.kind === 'directory' && to.startsWith(from + this.paths.sep))) {
-            throw new Error('目标不能位于源目录内')
+            throw new Error(t('The destination cannot be inside the source folder'))
         }
         checkAbort(signal)
         if (this.side === 'local') {
@@ -225,7 +226,7 @@ ${publishNew}
                     now.size !== initial.size ||
                     now.mtimeMs !== initial.mtimeMs
                 ) {
-                    throw new Error('源文件在移动期间变化，已保留两份文件')
+                    throw new Error(t('The source changed during the move. Both copies have been kept.'))
                 }
                 await unlink(from)
             } else {
@@ -246,15 +247,15 @@ ${publishNew}
         this.mutable(from)
         this.mutable(to)
         if (from === to || to.startsWith(from + this.paths.sep)) {
-            throw new Error('目标不能位于源目录内')
+            throw new Error(t('The destination cannot be inside the source folder'))
         }
         if (await this.stat(to, signal)) {
-            throw new Error('目标名称已存在')
+            throw new Error(t('The destination name already exists'))
         }
         checkAbort(signal)
         const source = await this.stat(from, signal)
         if (!source) {
-            throw new Error('源条目已不存在')
+            throw new Error(t('The source item no longer exists'))
         }
         const backend = this.backend
         if (this.side === 'remote' && typeof backend !== 'function') { return backend.duplicate(from, to, signal) }
@@ -265,7 +266,7 @@ ${publishNew}
                     : realpath(p)
             const [a, b] = await Promise.all([physical(from), physical(this.paths.dirname(to))])
             if (a === b || b.startsWith(a + this.paths.sep)) {
-                throw new Error('目标不能位于源目录内')
+                throw new Error(t('The destination cannot be inside the source folder'))
             }
         }
         if (this.side === 'local') {
@@ -311,7 +312,7 @@ cp -RP "$a" "$d/item" && mv -nT "$d/item" "$b" && [ ! -e "$d/item" ] && [ ! -L "
             mode < 0 ||
             mode > 0o777
         ) {
-            throw new Error('请选择普通文件或目录，权限取值为 000–777')
+            throw new Error(t('Select a regular file or folder and enter permissions from 000 to 777'))
         }
         checkAbort(signal)
         if (this.side === 'local') {
@@ -334,12 +335,12 @@ cp -RP "$a" "$d/item" && mv -nT "$d/item" "$b" && [ ! -e "$d/item" ] && [ ! -L "
         if (typeof this.backend !== 'function') { return this.backend.digest(absolute, signal) }
         const hash = await command(
             this.backend,
-            `${hashScript}
+            `${hashScript()}
 p=${shellQuote(absolute)}; [ -f "$p" ] && [ ! -L "$p" ] && digest "$p"`,
             signal,
         )
         if (!/^[0-9a-f]{64}$/u.test(hash)) {
-            throw new Error('远端返回了无效 SHA-256')
+            throw new Error(t('The remote server returned an invalid SHA-256 digest'))
         }
         return hash
     }
