@@ -1,3 +1,4 @@
+import { t, type MessageKey } from './i18n'
 import { checkAbort } from './channel'
 import type { Entry } from './files'
 import { Endpoint } from './operations'
@@ -19,7 +20,7 @@ export interface Request {
     destination: string
     policy?: Policy
     preserve?: boolean
-    label?: string
+    label?: MessageKey
     execute?: (progress: ReportProgress, signal: AbortSignal) => Promise<Result>
 }
 
@@ -79,7 +80,7 @@ export async function transferItem(
     const policy = request.policy ?? 'error'
     const root = await source.stat(request.source, signal)
     if (!root || (root.kind !== 'file' && root.kind !== 'directory')) {
-        throw new Error('请选择普通文件或目录')
+        throw new Error(t('Select a regular file or folder'))
     }
     await dest.descend(request.destination, [], false, signal)
     const nodes = root.kind === 'directory' ? await scanTree(source, request.source, signal) : new Map<string, Entry>()
@@ -104,7 +105,7 @@ export async function transferItem(
         }
         const parent = relative ? destinations.get(parentKey) : request.destination
         if (!parent) {
-            throw new Error('找不到已创建的目标父目录：' + parentKey)
+            throw new Error(t('Could not find the destination parent folder: {path}', { path: parentKey }))
         }
         const targetParts = dest.paths.relative(request.destination, parent)
         await dest.descend(request.destination, targetParts ? targetParts.split(dest.paths.sep) : [], false, signal)
@@ -131,7 +132,7 @@ export async function transferItem(
             continue
         }
         if (entry.kind !== 'file' || (existing && (existing.kind !== 'file' || policy !== 'replace'))) {
-            throw new Error('目标名称已存在或类型不同：' + target)
+            throw new Error(t('The destination name already exists or the type differs: {path}', { path: target }))
         }
         if (relative) {
             await source.descend(request.source, segments.slice(0, -1), false, signal)

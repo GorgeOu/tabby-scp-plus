@@ -1,17 +1,27 @@
 # Tabby SCP Plus
 
+[English](README.en.md) · 简体中文
+
 在 Tabby 的 SSH 标签页中打开双栏文件管理器，左侧浏览本机，右侧浏览服务器。可选 SCP 或 SFTP，两种模式都支持传输、文件管理、编辑、校验和同步。有活动的 SSH 连接时，插件会复用这条已认证的连接。
 
 [版本记录](CHANGELOG.md) · [提交问题](https://github.com/GorgeOu/tabby-scp-plus/issues/new/choose) · [贡献指南](CONTRIBUTING.md) · [MIT 许可证](LICENSE)
 
 ## 安装与升级
 
-1. [下载 v0.3.3 安装包](https://raw.githubusercontent.com/GorgeOu/tabby-scp-plus/main/downloads/tabby-scp-plus-0.3.3.tgz)。要校验下载文件，可将其 SHA-256 与[仓库校验清单](https://github.com/GorgeOu/tabby-scp-plus/blob/main/downloads/SHA256SUMS)中的同名条目比对。
+在 Tabby 的 **设置 → 插件** 中搜索 `tabby-scp-plus`，安装显示为 **scp-plus** 的条目。已安装的用户可以在同一页升级。重启 Tabby 后，连接 SSH 并点击顶部工具栏的双向箭头。
+
+要手动安装或升级，请按以下步骤操作。
+
+1. [下载 v0.4.0 安装包](https://raw.githubusercontent.com/GorgeOu/tabby-scp-plus/main/downloads/tabby-scp-plus-0.4.0.tgz)。要校验下载文件，可将其 SHA-256 与[仓库校验清单](https://github.com/GorgeOu/tabby-scp-plus/blob/main/downloads/SHA256SUMS)中的同名条目比对。
 2. 在 Tabby 中打开 **设置 → 插件 → 打开插件目录**，然后完全退出 Tabby。
 3. 将压缩包内的 `package` 文件夹放到插件目录的 `node_modules` 下，并改名为 `tabby-scp-plus`。升级时替换这个同名插件文件夹。最终应该能找到 `node_modules/tabby-scp-plus/package.json` 和相邻的 `dist` 文件夹。
 4. 重启 Tabby，连接 SSH。点击顶部工具栏的双向箭头 **SCP / SFTP 文件传输**，或右键 SSH 标签页选择 **打开 SCP 文件传输** 或 **打开 SFTP 文件传输**。分屏时使用当前聚焦的 SSH 窗格。
 
 ![Tabby 中的双栏文件管理器。远程面板显示大小和修改时间，下方队列显示拖放上传已完成。](docs/workspace.png)
+
+## 界面语言
+
+插件跟随 Tabby 的界面语言。在 Tabby 设置中选择 English 即可使用英文；中文语言使用简体中文翻译，其他语言使用英文。文件名、路径、编辑内容和服务器返回的原始诊断会保留原文。
 
 ## 选择传输协议
 

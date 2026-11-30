@@ -1,6 +1,8 @@
+import { setLocale, t } from './i18n'
+import type { Subscription } from 'rxjs'
 import { CommonModule } from '@angular/common'
 import { Inject, Injectable, Injector, NgModule, NgZone } from '@angular/core'
-import { AppService, type BaseTabComponent, type MenuItemOptions, NotificationsService, SplitTabComponent,
+import { AppService, type BaseTabComponent, type MenuItemOptions, LocaleService, NotificationsService, SplitTabComponent,
     TabContextMenuItemProvider, type ToolbarButton, ToolbarButtonProvider } from 'tabby-core'
 import type { SSHTabComponent } from 'tabby-ssh/typings/components/sshTab.component'
 import { type Connection, profileKey, savedProtocol, ScpWorkspace } from './workspace'
@@ -50,7 +52,7 @@ class WorkspaceLauncher {
     async open(tab: BaseTabComponent | null, protocol?: Protocol): Promise<void> {
         const source = sshTab(tab)
         if (!source) {
-            this.notices.info('请先选择一个 SSH 标签页，再打开文件传输。')
+            this.notices.info(t('Select an SSH tab before opening file transfer.'))
             return
         }
         const mode = protocol ?? savedProtocol(profileKey(source.profile, source.sshSession?.authUsername))
@@ -59,11 +61,11 @@ class WorkspaceLauncher {
         try {
             const connection = standalone ? await this.fileSession(source) : live
             if (!connection?.open) {
-                this.notices.info('请连接 SSH，或右键此标签页选择「打开 SFTP 文件传输」。')
+                this.notices.info(t('Connect to SSH, or right-click the tab and choose “Open SFTP file transfer”.'))
                 return
             }
             if (typeof connection.ssh?.openSessionChannel !== 'function') {
-                throw new Error('当前 SSH 后端无法打开文件传输通道，请使用带 russh 后端的桌面版 Tabby。')
+                throw new Error(t('This SSH backend cannot open file transfer channels. Use Tabby desktop with the russh backend.'))
             }
             const cwd = await source.session?.getWorkingDirectory().catch(() => null)
             this.zone.run(() => {
@@ -98,7 +100,7 @@ class WorkspaceLauncher {
                 }
             })
         } catch (error) {
-            this.notices.error('无法打开文件传输', error instanceof Error ? error.message : String(error))
+            this.notices.error(t('Could not open file transfer'), error instanceof Error ? error.message : String(error))
         }
     }
 }
@@ -108,7 +110,7 @@ class ScpToolbar extends ToolbarButtonProvider {
     constructor(@Inject(WorkspaceLauncher) private launcher: WorkspaceLauncher) { super() }
     provide(): ToolbarButton[] {
         return [{
-            title: 'SCP / SFTP 文件传输', weight: 15,
+            get title() { return t('SCP / SFTP file transfer') }, weight: 15,
             icon: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7h17m-5-5 5 5-5 5M21 17H4m5-5-5 5 5 5"/></svg>',
             click: () => { void this.launcher.open(this.launcher.app.activeTab) },
         }]
@@ -121,7 +123,7 @@ class ScpContextMenu extends TabContextMenuItemProvider {
     async getItems(tab: BaseTabComponent): Promise<MenuItemOptions[]> {
         const source = sshTab(tab)
         return source ? (['SCP', 'SFTP'] as const).map(protocol => ({
-            label: '打开 ' + protocol + ' 文件传输', enabled: protocol === 'SFTP' || !!liveConnection(source),
+            label: t('Open {protocol} file transfer', { protocol }), enabled: protocol === 'SFTP' || !!liveConnection(source),
             click: () => { void this.launcher.open(source, protocol) },
         })) : []
     }
@@ -136,4 +138,12 @@ class ScpContextMenu extends TabContextMenuItemProvider {
         { provide: TabContextMenuItemProvider, useClass: ScpContextMenu, multi: true },
     ],
 })
-export default class ScpPluginModule {}
+export default class ScpPluginModule {
+    private readonly localeSubscription: Subscription
+
+    constructor(@Inject(LocaleService) locale: LocaleService) {
+        setLocale(locale.getLocale())
+        this.localeSubscription = locale.localeChanged$.subscribe(setLocale)
+    }
+    ngOnDestroy(): void { this.localeSubscription.unsubscribe() }
+}

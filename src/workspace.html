@@ -1,47 +1,47 @@
-<main class="workspace" (keydown)="key($event)">
+<main class="workspace" [attr.lang]="uiLanguage()" (keydown)="key($event)">
     <header class="workspace-header">
-        <div><h1>{{ protocol }} 文件管理器</h1><div class="connection" [class.offline]="!connected"><span class="status-dot"></span>{{ connected ? '已连接' : '已断开' }} <span class="endpoint">{{ endpoint }}</span></div></div>
+        <div><h1>{{ t('{protocol} file manager', { protocol: protocol }) }}</h1><div class="connection" [class.offline]="!connected"><span class="status-dot"></span>{{ t(connected ? 'Connected' : 'Disconnected') }} <span class="endpoint">{{ endpoint }}</span></div></div>
         <div class="header-actions">
-            <fieldset class="protocols" [disabled]="!connected"><legend>传输协议</legend>
+            <fieldset class="protocols" [disabled]="!connected"><legend>{{ t('Transfer protocol') }}</legend>
                 <label *ngFor="let mode of ['SCP','SFTP']"><input type="radio" [name]="protocolGroup" [value]="mode"
                     [checked]="protocol === mode" (change)="chooseProtocol($any(mode))"><span>{{ mode }}</span></label>
             </fieldset>
-            <label><input type="checkbox" [checked]="showHidden" (change)="toggleHidden()"> 显示隐藏文件</label>
-            <button type="button" class="sync-button" (click)="sync()" [disabled]="!connected || !local.path || !remote.path || local.loading || remote.loading"><i class="fas fa-sync-alt" aria-hidden="true"></i> 比较与同步</button></div>
+            <label><input type="checkbox" [checked]="showHidden" (change)="toggleHidden()"> {{ t('Show hidden files') }}</label>
+            <button type="button" class="sync-button" (click)="sync()" [disabled]="!connected || !local.path || !remote.path || local.loading || remote.loading"><i class="fas fa-sync-alt" aria-hidden="true"></i> {{ t('Compare and sync') }}</button></div>
     </header>
-    <p *ngIf="!connected" class="notice" role="alert">SSH 连接已断开。重新连接后，可从 SSH 标签页再次打开文件管理器。</p>
-    <nav class="tools" aria-label="当前面板文件操作">
-        <strong>{{ active === local ? '本地操作' : '远程操作' }}</strong>
-        <button type="button" *ngFor="let a of actions" [title]="a.hotkey ? a.name + '（' + a.hotkey + '）' : a.name"
-            [disabled]="!available(a.key)" (click)="act(a.key)"><i class="fas" [ngClass]="a.icon" aria-hidden="true"></i>{{ a.name }}</button>
+    <p *ngIf="!connected" class="notice" role="alert">{{ t('SSH disconnected. Reconnect and open the file manager again from the SSH tab.') }}</p>
+    <nav class="tools" [attr.aria-label]="t('File actions for the active pane')">
+        <strong>{{ t(active === local ? 'Local actions' : 'Remote actions') }}</strong>
+        <button type="button" *ngFor="let a of actions" [title]="a.hotkey ? t('{label} ({shortcut})', { label: t(a.name), shortcut: a.hotkey }) : t(a.name)"
+            [disabled]="!available(a.key)" (click)="act(a.key)"><i class="fas" [ngClass]="a.icon" aria-hidden="true"></i>{{ t(a.name) }}</button>
     </nav>
     <div class="panes">
         <section class="pane" *ngFor="let pane of panes" [class.active-pane]="active === pane" [class.drop-pane]="dropPane === pane"
             [attr.aria-label]="pane.label" (focusin)="active = pane" (pointerdown)="active = pane" (dragover)="dragOver($event,pane)" (drop)="drop($event,pane)">
             <div class="pane-heading"><h2><i class="fas" [ngClass]="pane === local ? 'fa-desktop' : 'fa-server'" aria-hidden="true"></i>{{ pane.label }}</h2>
-                <button type="button" class="transfer-button" (click)="transfer(pane)" [disabled]="!canTransfer(pane)" title="传输所选文件和目录（F5）">
-                    <i class="fas" [ngClass]="pane === local ? 'fa-arrow-up' : 'fa-arrow-down'" aria-hidden="true"></i>{{ pane === local ? '上传所选' : '下载所选' }}</button></div>
+                <button type="button" class="transfer-button" (click)="transfer(pane)" [disabled]="!canTransfer(pane)" [title]="t('Transfer selected files and folders (F5)')">
+                    <i class="fas" [ngClass]="pane === local ? 'fa-arrow-up' : 'fa-arrow-down'" aria-hidden="true"></i>{{ t(pane === local ? 'Upload selected' : 'Download selected') }}</button></div>
             <form class="address" (submit)="$event.preventDefault(); navigate(pane,pane.draft)">
-                <button class="icon-button" type="button" [disabled]="pane.index < 1" [attr.aria-label]="pane.label + '后退'" title="后退" (click)="history(pane,-1)"><i class="fas fa-angle-left"></i></button>
-                <button class="icon-button" type="button" [disabled]="pane.index + 1 >= pane.history.length" [attr.aria-label]="pane.label + '前进'" title="前进" (click)="history(pane,1)"><i class="fas fa-angle-right"></i></button>
-                <button class="icon-button" type="button" [attr.aria-label]="pane.label + '上一级目录'" title="上一级目录" [disabled]="!pane.path" (click)="openDirectory(pane,'..')"><i class="fas fa-level-up-alt"></i></button>
-                <input class="path-input" #address [attr.aria-label]="pane.label + '路径'" [value]="pane.draft" (input)="pane.draft = address.value" spellcheck="false" autocomplete="off" title="输入路径并按回车">
-                <button class="icon-button" *ngIf="pane === local" type="button" aria-label="选择本地目录" title="选择本地目录" (click)="pickLocal()"><i class="far fa-folder-open"></i></button>
-                <button class="icon-button" type="button" [attr.aria-label]="'刷新' + pane.label" title="刷新目录" [disabled]="pane.loading || (pane === remote && !connected)" (click)="navigate(pane,pane.path || pane.draft)"><i class="fas fa-redo"></i></button>
+                <button class="icon-button" type="button" [disabled]="pane.index < 1" [attr.aria-label]="t('{pane}: back', { pane: pane.label })" [title]="t('Back')" (click)="history(pane,-1)"><i class="fas fa-angle-left"></i></button>
+                <button class="icon-button" type="button" [disabled]="pane.index + 1 >= pane.history.length" [attr.aria-label]="t('{pane}: forward', { pane: pane.label })" [title]="t('Forward')" (click)="history(pane,1)"><i class="fas fa-angle-right"></i></button>
+                <button class="icon-button" type="button" [attr.aria-label]="t('{pane}: parent folder', { pane: pane.label })" [title]="t('Parent folder')" [disabled]="!pane.path" (click)="openDirectory(pane,'..')"><i class="fas fa-level-up-alt"></i></button>
+                <input class="path-input" #address [attr.aria-label]="t('{pane} path', { pane: pane.label })" [value]="pane.draft" (input)="pane.draft = address.value" spellcheck="false" autocomplete="off" [title]="t('Enter a path and press Enter')">
+                <button class="icon-button" *ngIf="pane === local" type="button" [attr.aria-label]="t('Choose a local folder')" [title]="t('Choose a local folder')" (click)="pickLocal()"><i class="far fa-folder-open"></i></button>
+                <button class="icon-button" type="button" [attr.aria-label]="t('Refresh {pane}', { pane: pane.label })" [title]="t('Refresh folder')" [disabled]="pane.loading || (pane === remote && !connected)" (click)="navigate(pane,pane.path || pane.draft)"><i class="fas fa-redo"></i></button>
             </form>
-            <div class="filter-row"><input #filter type="search" placeholder="筛选名称" [attr.aria-label]="'筛选' + pane.label" [value]="pane.query"
+            <div class="filter-row"><input #filter type="search" [placeholder]="t('Filter by name')" [attr.aria-label]="t('Filter {pane}', { pane: pane.label })" [value]="pane.query"
                     (input)="pane.query = filter.value; pane.filter(showHidden)">
-                <select #marks [attr.aria-label]="pane.label + '书签'" (change)="navigate(pane,marks.value); marks.value = ''" [disabled]="!pane.bookmarks.length"><option value="">目录书签</option>
+                <select #marks [attr.aria-label]="t('{pane} bookmarks', { pane: pane.label })" (change)="navigate(pane,marks.value); marks.value = ''" [disabled]="!pane.bookmarks.length"><option value="">{{ t('Bookmarks') }}</option>
                     <option *ngFor="let mark of pane.bookmarks" [value]="mark">{{ mark }}</option></select>
-                <button type="button" class="icon-button" [attr.aria-label]="pane.bookmarks.includes(pane.path) ? '移除目录书签' : '收藏目录'" [title]="pane.bookmarks.includes(pane.path) ? '移除目录书签' : '收藏目录'" [disabled]="!pane.path" (click)="pane.toggleBookmark()"><i [class]="pane.bookmarks.includes(pane.path) ? 'fas fa-star' : 'far fa-star'"></i></button></div>
+                <button type="button" class="icon-button" [attr.aria-label]="t(pane.bookmarks.includes(pane.path) ? 'Remove bookmark' : 'Bookmark this folder')" [title]="t(pane.bookmarks.includes(pane.path) ? 'Remove bookmark' : 'Bookmark this folder')" [disabled]="!pane.path" (click)="pane.toggleBookmark()"><i [class]="pane.bookmarks.includes(pane.path) ? 'fas fa-star' : 'far fa-star'"></i></button></div>
             <p class="error" *ngIf="pane.error" role="alert">{{ pane.error }}</p>
-            <div class="file-list" tabindex="0" role="region" [attr.aria-label]="pane.label + '滚动区域'" [attr.aria-busy]="pane.loading">
-                <table [attr.aria-label]="pane.label + '列表'"><thead><tr>
-                    <th class="pick"><input type="checkbox" #all [attr.aria-label]="'全选' + pane.label" [checked]="!!pane.visible.length && pane.selected.size === pane.visible.length"
+            <div class="file-list" tabindex="0" role="region" [attr.aria-label]="t('{pane} scroll area', { pane: pane.label })" [attr.aria-busy]="pane.loading">
+                <table [attr.aria-label]="t('{pane} list', { pane: pane.label })"><thead><tr>
+                    <th class="pick"><input type="checkbox" #all [attr.aria-label]="t('Select all in {pane}', { pane: pane.label })" [checked]="!!pane.visible.length && pane.selected.size === pane.visible.length"
                         [indeterminate]="pane.selected.size > 0 && pane.selected.size < pane.visible.length" (change)="pane.all(all.checked)"></th>
                     <th *ngFor="let key of ['name','size','mtime']" [class.col-size]="key === 'size'" [class.col-time]="key === 'mtime'"
                         [attr.aria-sort]="pane.sort === key ? (pane.ascending ? 'ascending' : 'descending') : null">
-                        <button type="button" (click)="pane.order($any(key),showHidden)">{{ key === 'name' ? '名称' : key === 'size' ? '大小' : '修改时间' }}
+                        <button type="button" (click)="pane.order($any(key),showHidden)">{{ key === 'name' ? t('Name') : key === 'size' ? t('Size') : t('Modified') }}
                             <span *ngIf="pane.sort === key">{{ pane.ascending ? '▴' : '▾' }}</span></button></th>
                 </tr></thead><tbody>
                     <tr *ngFor="let entry of pane.visible; trackBy: entryKey" [class.selected]="pane.selected.has(entry.name)" draggable="true"
@@ -51,36 +51,36 @@
                             (dblclick)="entry.kind !== 'directory' && editEntry(pane,entry)">
                             <i class="fas" [ngClass]="entry.kind === 'directory' ? 'fa-folder folder-icon' : entry.kind === 'link' ? 'fa-link' : entry.kind === 'file' ? 'fa-file-alt' : 'fa-cog'" aria-hidden="true"></i>
                             <span>{{ entry.name }}</span></button></td>
-                        <td class="col-size" [title]="entry.kind === 'file' && entry.size !== null ? entry.size + ' B' : ''">{{ entry.kind === 'file' && entry.size !== null ? formatBytes(entry.size) : entry.kind === 'directory' ? '目录' : entry.kind === 'link' ? '链接' : '—' }}</td>
+                        <td class="col-size" [title]="entry.kind === 'file' && entry.size !== null ? entry.size + ' B' : ''">{{ entry.kind === 'file' && entry.size !== null ? formatBytes(entry.size) : entry.kind === 'directory' ? t('Folder') : entry.kind === 'link' ? t('Link') : '—' }}</td>
                         <td class="col-time" [title]="entry.mtime === null ? '' : (entry.mtime * 1000 | date:'yyyy-MM-dd HH:mm:ss')">{{ entry.mtime === null ? '—' : (entry.mtime * 1000 | date:'yyyy-MM-dd HH:mm') }}</td>
                     </tr>
                 </tbody></table>
-                <p class="empty" *ngIf="!pane.visible.length && !pane.error">{{ pane.loading ? '正在读取目录…' : pane.query ? '没有匹配的条目' : '此目录没有可见条目' }}</p>
+                <p class="empty" *ngIf="!pane.visible.length && !pane.error">{{ pane.loading ? t('Reading folder…') : pane.query ? t('No matching items') : t('No visible items in this folder') }}</p>
             </div>
-            <footer class="pane-footer"><span>{{ pane.visible.length }} 个条目</span><span *ngIf="pane.selected.size">已选 {{ pane.selected.size }} 项</span></footer>
+            <footer class="pane-footer"><span>{{ t(pane.visible.length === 1 ? '{count} item' : '{count} items', { count: pane.visible.length }) }}</span><span *ngIf="pane.selected.size">{{ t('{count} selected', { count: pane.selected.size }) }}</span></footer>
         </section>
     </div>
-    <section class="queue" aria-label="传输队列" *ngIf="queue">
-        <div class="queue-heading"><h2>传输队列 <small>{{ queue.pending }} 项待完成</small></h2>
-            <div><button type="button" class="text-button" (click)="queue.togglePause()" [disabled]="!connected" title="暂停后，当前任务会继续完成">{{ queue.paused ? '继续队列' : '暂停队列' }}</button>
-                <button type="button" class="text-button" (click)="queue.clearFinished()" [disabled]="queue.jobs.length === queue.pending">清除已结束记录</button></div>
+    <section class="queue" [attr.aria-label]="t('Transfer queue')" *ngIf="queue">
+        <div class="queue-heading"><h2>{{ t('Transfer queue') }} <small>{{ t('{count} pending', { count: queue.pending }) }}</small></h2>
+            <div><button type="button" class="text-button" (click)="queue.togglePause()" [disabled]="!connected" [title]="t('The active transfer will finish when the queue is paused')">{{ t(queue.paused ? 'Resume queue' : 'Pause queue') }}</button>
+                <button type="button" class="text-button" (click)="queue.clearFinished()" [disabled]="queue.jobs.length === queue.pending">{{ t('Clear finished') }}</button></div>
         </div>
-        <div class="transfer-options"><label>同名处理 <select #conflict [value]="policy" (change)="policy = $any(conflict.value)">
-            <option value="skip">跳过同名文件</option><option value="keepBoth">保留两份</option><option value="replace">覆盖普通文件</option></select></label>
-            <label><input #times type="checkbox" [checked]="preserve" (change)="preserve = times.checked"> {{ protocol === 'SFTP' ? '保留文件权限及下载时间戳' : '保留文件时间和权限' }}</label>
-            <span *ngIf="queue.paused" role="status">队列已暂停，等待中的任务不会启动。</span></div>
-        <p class="empty" *ngIf="!queue.jobs.length">勾选文件或目录后上传、下载，也可拖到另一栏。</p>
+        <div class="transfer-options"><label>{{ t('If a file exists') }} <select #conflict [value]="policy" (change)="policy = $any(conflict.value)">
+            <option value="skip">{{ t('Skip existing files') }}</option><option value="keepBoth">{{ t('Keep both') }}</option><option value="replace">{{ t('Overwrite regular files') }}</option></select></label>
+            <label><input #times type="checkbox" [checked]="preserve" (change)="preserve = times.checked"> {{ t(protocol === 'SFTP' ? 'Preserve permissions and download timestamps' : 'Preserve file times and permissions') }}</label>
+            <span *ngIf="queue.paused" role="status">{{ t('Queue paused. Waiting transfers will start when you resume.') }}</span></div>
+        <p class="empty" *ngIf="!queue.jobs.length">{{ t('Select files or folders to upload or download, or drag them to the other pane.') }}</p>
         <ul class="jobs"><li class="job" *ngFor="let job of queue.jobs" [attr.data-state]="job.state">
             <div class="job-name"><i class="fas" [ngClass]="job.direction === 'upload' ? 'fa-arrow-up' : 'fa-arrow-down'"></i><div>
-                <strong [title]="job.source">{{ job.name }}</strong><small [title]="job.destination">{{ job.protocol }} · {{ job.label || (job.direction === 'upload' ? '上传至' : '下载至') }} · {{ job.destination }}</small>
+                <strong [title]="job.source">{{ job.name }}</strong><small [title]="job.destination">{{ job.protocol }} · {{ t(job.label || (job.direction === 'upload' ? 'Upload to' : 'Download to')) }} · {{ job.destination }}</small>
                 <small *ngIf="job.current && job.state === 'running'">{{ job.current }}</small></div></div>
-            <div class="job-progress"><progress *ngIf="job.state === 'running'" [attr.aria-label]="job.name + '的传输进度'" [attr.value]="job.total === null ? null : job.bytes" [attr.max]="job.total || 1"></progress>
+            <div class="job-progress"><progress *ngIf="job.state === 'running'" [attr.aria-label]="t('Transfer progress for {name}', { name: job.name })" [attr.value]="job.total === null ? null : job.bytes" [attr.max]="job.total || 1"></progress>
                 <small *ngIf="job.total !== null">{{ formatBytes(job.bytes) }} / {{ formatBytes(job.total) }}</small>
                 <small *ngIf="job.state === 'running' && job.speed">{{ formatBytes(job.speed) }}/s</small></div>
-            <span class="job-label">{{ states[job.state] }}<small *ngIf="job.skipped"> · 跳过 {{ job.skipped }}</small></span>
-            <div class="job-buttons"><button type="button" *ngIf="job.state === 'waiting' && !job.execute" [attr.aria-label]="'优先 ' + job.name" (click)="queue.prioritize(job)">优先</button>
-                <button type="button" *ngIf="job.state === 'running' || job.state === 'waiting'" [attr.aria-label]="'取消 ' + job.name" (click)="queue.cancel(job)">取消</button>
-                <button type="button" *ngIf="job.state === 'cancelled' || job.state === 'failed'" [disabled]="!connected" [attr.aria-label]="'重试 ' + job.name" (click)="queue.retry(job)">重试</button></div>
+            <span class="job-label">{{ t(states[job.state]) }}<small *ngIf="job.skipped"> · {{ t('{count} skipped', { count: job.skipped }) }}</small></span>
+            <div class="job-buttons"><button type="button" *ngIf="job.state === 'waiting' && !job.execute" [attr.aria-label]="t('Prioritize {name}', { name: job.name })" (click)="queue.prioritize(job)">{{ t('Prioritize') }}</button>
+                <button type="button" *ngIf="job.state === 'running' || job.state === 'waiting'" [attr.aria-label]="t('Cancel {name}', { name: job.name })" (click)="queue.cancel(job)">{{ t('Cancel') }}</button>
+                <button type="button" *ngIf="job.state === 'cancelled' || job.state === 'failed'" [disabled]="!connected" [attr.aria-label]="t('Retry {name}', { name: job.name })" (click)="queue.retry(job)">{{ t('Retry') }}</button></div>
             <p class="job-error" *ngIf="job.error">{{ job.error }}</p>
         </li></ul>
     </section>

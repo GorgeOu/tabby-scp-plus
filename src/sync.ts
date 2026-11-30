@@ -1,3 +1,4 @@
+import { t, type MessageKey } from './i18n'
 import { checkAbort } from './channel'
 import type { Entry, Side } from './files'
 import { Endpoint } from './operations'
@@ -13,7 +14,7 @@ export interface Difference {
     localHash?: string
     remoteHash?: string
     action: SyncAction
-    reason: string
+    reason: MessageKey | null
     selected: boolean
     choice?: Direction
 }
@@ -47,10 +48,10 @@ export async function compareDirectories(
         }
         const a = left.get(relative) ?? null,
             b = right.get(relative) ?? null
-        const row: Difference = { relative, local: a, remote: b, action: 'blocked', reason: '', selected: false }
+        const row: Difference = { relative, local: a, remote: b, action: 'blocked', reason: null, selected: false }
         scanned(relative)
         if ((a && b && a.kind !== b.kind) || [a, b].some(e => e?.kind === 'link' || e?.kind === 'other')) {
-            row.reason = '类型冲突、符号链接或特殊文件'
+            row.reason = 'Type conflict, symbolic link, or special file'
             blocked.add(relative)
             rows.push(row)
             continue
@@ -62,10 +63,10 @@ export async function compareDirectories(
             const send: Direction = a ? 'upload' : 'download'
             if (mode === send || mode === 'both') {
                 row.action = send
-                row.reason = a ? '仅本地存在' : '仅远程存在'
+                row.reason = a ? 'Only on local machine' : 'Only on remote server'
             } else if (mirror) {
                 row.action = a ? 'removeLocal' : 'removeRemote'
-                row.reason = '镜像目标端多余条目'
+                row.reason = 'Extra item at mirror destination'
             } else {
                 continue
             }
@@ -80,15 +81,15 @@ export async function compareDirectories(
             if (lh === rh) {
                 continue
             }
-            row.reason = '文件内容不同'
+            row.reason = 'File contents differ'
             if (mode !== 'both') {
                 row.action = mode
             } else if (a.mtime !== null && b.mtime !== null && a.mtime !== b.mtime) {
                 row.action = a.mtime > b.mtime ? 'upload' : 'download'
-                row.reason = a.mtime > b.mtime ? '本地版本较新' : '远程版本较新'
+                row.reason = a.mtime > b.mtime ? 'Local version is newer' : 'Remote version is newer'
             } else {
                 row.action = 'choose'
-                row.reason = '无法按时间判定，请选择方向'
+                row.reason = 'Cannot determine the newer version. Choose a direction.'
             }
         }
         row.selected = row.action !== 'choose'
@@ -107,7 +108,7 @@ async function inspectPath(
     const parts = relative.split('/')
     for (let i = 0; i < parts.length; i++) {
         if ((await endpoint.stat(abs, signal))?.kind !== 'directory') {
-            throw new Error('父目录已变化：' + abs)
+            throw new Error(t('The parent folder changed: {path}', { path: abs }))
         }
         abs = endpoint.child(abs, parts[i])
         const entry = await endpoint.stat(abs, signal)
@@ -122,7 +123,7 @@ async function verify(endpoint: Endpoint, root: string, row: Difference, signal:
     const original = row[endpoint.side]
     const current = await inspectPath(endpoint, root, row.relative, signal)
     if (original?.kind !== current?.kind) {
-        throw new Error('预览后条目已变化，请重新比较：' + row.relative)
+        throw new Error(t('The item changed after the preview. Compare again: {path}', { path: row.relative }))
     }
     const digest = endpoint.side === 'local' ? row.localHash : row.remoteHash
     if (
@@ -132,7 +133,7 @@ async function verify(endpoint: Endpoint, root: string, row: Difference, signal:
             !digest ||
             (await endpoint.digest(relativePath(endpoint, root, row.relative), signal)) !== digest)
     ) {
-        throw new Error('预览后文件已变化，请重新比较：' + row.relative)
+        throw new Error(t('The file changed after the preview. Compare again: {path}', { path: row.relative }))
     }
 }
 
@@ -164,7 +165,7 @@ export function syncRequests(backend: Backend, plan: Comparison): Request[] {
             direction,
             source: src,
             destination: target.paths.dirname(dest),
-            label: removing ? '同步删除' : direction === 'upload' ? '同步上传' : '同步下载',
+            label: removing ? 'Sync deletion' : direction === 'upload' ? 'Sync upload' : 'Sync download',
             execute: async (progress, signal): Promise<Result> => {
                 await Promise.all([
                     verify(local, plan.localRoot, row, signal),

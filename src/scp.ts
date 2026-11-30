@@ -1,3 +1,4 @@
+import { t } from './i18n'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants } from 'node:fs'
 import { copyFile, link, lstat, open, rename, unlink } from 'node:fs/promises'
@@ -14,7 +15,7 @@ const CLEANUP_PENDING = 'SCP-PLUS-CLEANUP'
 const REJECTED = 'SCP-PLUS-ERROR '
 const CHUNK = 64 * 1024
 class ScpEof extends Error {
-    constructor() { super('SCP 通道提前关闭') }
+    constructor() { super(t('The SCP channel closed early')) }
 }
 export type Progress = (bytes: number, total: number) => void
 export interface CopyOptions {
@@ -53,7 +54,7 @@ class ScpReader {
             const end = part.indexOf(10)
             const text = end < 0 ? part : part.subarray(0, end)
             length += text.length
-            if (length > 8192) { throw new Error('SCP 响应行过长') }
+            if (length > 8192) { throw new Error(t('The SCP response line is too long')) }
             parts.push(text)
             if (end >= 0) {
                 this.rest = part.subarray(end + 1)
@@ -64,27 +65,27 @@ class ScpReader {
 
     async record(): Promise<number> {
         const code = (await this.take(1))[0]
-        if (code === 1 || code === 2) { throw new Error((await this.line()) || '远端 SCP 返回错误') }
+        if (code === 1 || code === 2) { throw new Error((await this.line()) || t('The remote SCP process returned an error')) }
         return code
     }
 
     async ack(): Promise<void> {
-        if (await this.record() !== 0) { throw new Error('远端没有确认 SCP 数据') }
+        if (await this.record() !== 0) { throw new Error(t('The remote server did not acknowledge the SCP data')) }
     }
 
     async completed(): Promise<void> {
-        if (await this.line() !== COMPLETE) { throw new Error('未收到远端完成确认') }
+        if (await this.line() !== COMPLETE) { throw new Error(t('The remote completion confirmation was not received')) }
     }
 }
 
 function checkName(name: string, localDestination = false): void {
     if (!name || name === '.' || name === '..' || name.includes('/') || /\p{Cc}/u.test(name)) {
-        throw new Error('SCP 无法传输这个文件名')
+        throw new Error(t('SCP cannot transfer this filename'))
     }
     if (localDestination && process.platform === 'win32' &&
         (/[<>:"\\|?*]|[. ]$/u.test(name) ||
             /^(con|conin\$|conout\$|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?:\.|$)/iu.test(name))) {
-        throw new Error('此文件名无法保存到 Windows，请先在远程端重命名')
+        throw new Error(t('This filename cannot be saved on Windows. Rename it on the remote server first.'))
     }
 }
 
@@ -119,19 +120,19 @@ async function verifyUploadBytes(exec: Exec, location: string, phase: 'staged' |
     name: string, size: number, expectedHash: string, signal: AbortSignal): Promise<void> {
     const published = phase === 'published'
     const expectedStage = published ? '[ ! -e "$stage" ] && [ ! -L "$stage" ]' : '[ -d "$stage" ] && [ ! -L "$stage" ]'
-    const label = published ? '目标文件' : '暂存文件'
+    const label = published ? t('destination file') : t('staged file')
     const verify = `${location}
 file="${published ? './$name' : '$stage/$name'}"
 ${expectedStage} && [ -f "$file" ] && [ ! -L "$file" ] ||
-    { printf '\\001%s\\n' '无法核实${label}'; exit 1; }
+    { printf '\\001%s\\n' ${shellQuote(t('Could not verify the {file}', { file: label }))}; exit 1; }
 exec scp -f "$file"`
     await withProcess(exec, verify, signal, async proc => {
         const reader = new ScpReader(proc.stdout)
         await proc.write(ACK)
-        if (await reader.record() !== 67) { throw new Error('无法核实' + label) }
+        if (await reader.record() !== 67) { throw new Error(t('Could not verify the {file}', { file: label })) }
         const header = /^[0-7]{4} (\d+) (.+)$/u.exec(await reader.line())
         if (!header || Number(header[1]) !== size || header[2] !== name) {
-            throw new Error(label + '的名称或大小不匹配')
+            throw new Error(t('The name or size of the {file} does not match', { file: label }))
         }
         const hash = createHash('sha256')
         await proc.write(ACK)
@@ -143,7 +144,7 @@ exec scp -f "$file"`
             left -= chunk.length
         }
         await reader.ack()
-        if (hash.digest('hex') !== expectedHash) { throw new Error(label + ' SHA-256 不匹配') }
+        if (hash.digest('hex') !== expectedHash) { throw new Error(t('The SHA-256 digest of the {file} does not match', { file: label })) }
         try { await proc.write(ACK) } catch { checkAbort(signal) }
     })
 }
@@ -155,14 +156,14 @@ export async function uploadFile(
     checkAbort(signal)
     const name = options.name ?? basename(localPath)
     checkName(name)
-    if (!posix.isAbsolute(remoteDirectory)) { throw new Error('远程目标目录必须是绝对路径') }
+    if (!posix.isAbsolute(remoteDirectory)) { throw new Error(t('The remote destination folder must be an absolute path')) }
     const stage = '.tabby-scp-' + randomUUID()
     const location = `CDPATH=; cd ${shellQuote(remoteDirectory)} || exit 1
 name=${shellQuote(name)}
 stage=${shellQuote('./' + stage)}`
     const before = options.overwrite
-        ? `if [ -L "./$name" ] || { [ -e "./$name" ] && [ ! -f "./$name" ]; }; then printf '\\001%s\\n' '只能覆盖普通文件'; exit 1; fi`
-        : `if [ -e "./$name" ] || [ -L "./$name" ]; then printf '\\001%s\\n' '远程已存在同名文件或目录'; exit 1; fi`
+        ? `if [ -L "./$name" ] || { [ -e "./$name" ] && [ ! -f "./$name" ]; }; then printf '\\001%s\\n' ${shellQuote(t('Only regular files can be overwritten'))}; exit 1; fi`
+        : `if [ -e "./$name" ] || [ -L "./$name" ]; then printf '\\001%s\\n' ${shellQuote(t('A remote file or folder with this name already exists'))}; exit 1; fi`
     const receive = `${location}
 ${before}
 umask 077
@@ -173,7 +174,7 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
     let ownsStage = false
     try {
         const stat = await file.stat()
-        if (!stat.isFile() || !Number.isSafeInteger(stat.size)) { throw new Error('请选择一个普通文件') }
+        if (!stat.isFile() || !Number.isSafeInteger(stat.size)) { throw new Error(t('Select a regular file')) }
         const total = stat.size
         const time = Math.max(0, Math.floor(stat.mtimeMs / 1000))
         const mode = (options.mode ?? (options.preserve ? stat.mode : 0o600)) & 0o777
@@ -196,7 +197,7 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
             while (sent < total) {
                 checkAbort(signal)
                 const { bytesRead } = await file.read(buffer, 0, Math.min(CHUNK, total - sent), sent)
-                if (!bytesRead) { throw new Error('本地文件在上传期间变短了') }
+                if (!bytesRead) { throw new Error(t('The local file became shorter during upload')) }
                 const chunk = buffer.subarray(0, bytesRead)
                 hash.update(chunk)
                 await proc.write(chunk)
@@ -205,10 +206,10 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
             }
             checkAbort(signal)
             sentDigest = hash.digest('hex')
-            if (options.sourceDigest && sentDigest !== options.sourceDigest) { throw new Error('源文件已经变化，请重新比较') }
+            if (options.sourceDigest && sentDigest !== options.sourceDigest) { throw new Error(t('The source file changed. Compare again.')) }
             await proc.write(ACK)
             const reply = await readUploadReply(proc, () => reader.record())
-            if (reply !== null && reply !== 0) { throw new Error('远端没有确认 SCP 数据') }
+            if (reply !== null && reply !== 0) { throw new Error(t('The remote server did not acknowledge the SCP data')) }
             // The sink has already closed the file before its ACK. No shell trailer is needed on this channel.
             if (reply === 0) {
                 try { await proc.end() } catch { checkAbort(signal) }
@@ -221,31 +222,31 @@ exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stag
             if (item?.kind !== 'file' || item.size !== total ||
                 ((options.preserve || options.mode !== undefined) && item.mode !== mode) ||
                 (options.preserve && item.mtime !== time)) {
-                throw new Error('远端未确认接收，暂存文件未通过校验')
+                throw new Error(t('The remote server did not confirm receipt and the staged file failed verification'))
             }
             await verifyUploadBytes(exec, location, 'staged', name, total, sentDigest, signal)
         }
         const verifyTarget = options.expectedDigest ? `[ ! -L "./$name" ] && [ -f "./$name" ] &&
     [ "$(digest "./$name")" = ${shellQuote(options.expectedDigest)} ] ||
-    reject '目标文件已变化，请重新加载或比较'` : ''
+    reject ${shellQuote(t('The destination file changed. Reload it or compare again.'))}` : ''
         const publish = options.overwrite
             ? `[ ! -L "./$name" ] && { [ ! -e "./$name" ] || [ -f "./$name" ]; } && mv -f "$stage/$name" .`
             : 'publish_new "$stage/$name" "./$name"'
         const commit = `${location}
 reject() { printf '%s%s\\n' '${REJECTED}' "$1"; exit 0; }
 [ -d "$stage" ] && [ ! -L "$stage" ] && [ -f "$stage/$name" ] && [ ! -L "$stage/$name" ] ||
-    reject '暂存文件已变化'
-${options.expectedDigest ? hashScript : ''}
+    reject ${shellQuote(t('The staged file changed'))}
+${options.expectedDigest ? hashScript() : ''}
 ${verifyTarget}
-${publishNew}
-${publish} || reject '无法将暂存文件提交到目标名称'
+${publishNew()}
+${publish} || reject ${shellQuote(t('Could not move the staged file to the destination name'))}
 if rm -f "$stage/$name" && rmdir "$stage"; then printf '%s\\n' '${COMPLETE}'
 else printf '%s\\n' '${CLEANUP_PENDING}'; fi`
         let result: string | undefined
         try {
             const reply = (await shellOutput(exec, commit, signal)).toString('utf8').trimEnd()
             if (reply.startsWith(REJECTED)) { throw new Error(reply.slice(REJECTED.length)) }
-            if (reply !== COMPLETE && reply !== CLEANUP_PENDING) { throw new IncompleteReply('未收到远端完成确认') }
+            if (reply !== COMPLETE && reply !== CLEANUP_PENDING) { throw new IncompleteReply(t('The remote completion confirmation was not received')) }
             result = reply
         } catch (error) {
             checkAbort(signal)
@@ -269,7 +270,7 @@ async function publishDownload(temp: string, destination: string): Promise<void>
             await copyFile(temp, destination, constants.COPYFILE_EXCL)
         }
     } catch (error) {
-        if (errorCode(error) === 'EEXIST') { throw new Error('本地已存在同名文件或目录') }
+        if (errorCode(error) === 'EEXIST') { throw new Error(t('A local file or folder with this name already exists')) }
         throw error
     }
 }
@@ -281,9 +282,9 @@ export async function commitDownload(temp: string, destination: string, options:
             if (errorCode(err) === 'ENOENT') { return null }
             throw err
         })
-        if (current && !current.isFile()) { throw new Error('只能覆盖普通文件') }
+        if (current && !current.isFile()) { throw new Error(t('Only regular files can be overwritten')) }
         if (options.expectedDigest && (!current || await localDigest(destination, signal) !== options.expectedDigest)) {
-            throw new Error('目标文件已变化，请重新加载或比较')
+            throw new Error(t('The destination file changed. Reload it or compare again.'))
         }
         checkAbort(signal)
         await rename(temp, destination)
@@ -295,7 +296,7 @@ export async function downloadFile(
     options: CopyOptions = {},
 ): Promise<void> {
     checkAbort(signal)
-    if (!posix.isAbsolute(remotePath)) { throw new Error('远程文件必须是绝对路径') }
+    if (!posix.isAbsolute(remotePath)) { throw new Error(t('The remote file must have an absolute path')) }
     const name = posix.basename(remotePath)
     checkName(name)
     const targetName = options.name ?? name
@@ -303,13 +304,13 @@ export async function downloadFile(
     const destination = join(localDirectory, targetName)
     try {
         const existing = await lstat(destination)
-        if (!options.overwrite) { throw new Error('本地已存在同名文件或目录') }
-        if (!existing.isFile()) { throw new Error('只能覆盖普通文件') }
+        if (!options.overwrite) { throw new Error(t('A local file or folder with this name already exists')) }
+        if (!existing.isFile()) { throw new Error(t('Only regular files can be overwritten')) }
     } catch (error) {
         if (errorCode(error) !== 'ENOENT') { throw error }
     }
     const command = `p=${shellQuote(remotePath)}
-if [ -L "$p" ] || [ ! -f "$p" ]; then printf '\\001%s\\n' '请选择一个远程普通文件'; exit 1; fi
+if [ -L "$p" ] || [ ! -f "$p" ]; then printf '\\001%s\\n' ${shellQuote(t('Select a regular remote file'))}; exit 1; fi
 scp -f ${options.preserve ? '-p ' : ''}"$p" && printf '%s\\n' '${COMPLETE}'`
     const temp = join(localDirectory, '.tabby-scp-' + randomUUID() + '.part')
     const file = await open(temp, 'wx', 0o600)
@@ -322,17 +323,17 @@ scp -f ${options.preserve ? '-p ' : ''}"$p" && printf '%s\\n' '${COMPLETE}'`
                 let mtime: number | undefined
                 if (code === 84) {
                     const time = /^(\d+) \d+ \d+ \d+$/u.exec(await reader.line())
-                    if (!time || !Number.isSafeInteger(Number(time[1]))) { throw new Error('无效的 SCP 时间记录') }
+                    if (!time || !Number.isSafeInteger(Number(time[1]))) { throw new Error(t('Invalid SCP timestamp record')) }
                     mtime = Number(time[1])
                     await proc.write(ACK)
                     code = await reader.record()
                 }
-                if (code !== 67) { throw new Error('仅支持下载普通文件记录') }
+                if (code !== 67) { throw new Error(t('Only regular files can be downloaded')) }
                 const header = /^([0-7]{4}) ([0-9]+) (.+)$/u.exec(await reader.line())
-                if (!header || header[3] !== name) { throw new Error('远端文件名与所选文件不一致') }
+                if (!header || header[3] !== name) { throw new Error(t('The remote filename does not match the selected file')) }
                 const total = Number(header[2])
-                if (!Number.isSafeInteger(total)) { throw new Error('远端文件大小无效') }
-                if (options.maxBytes !== undefined && total > options.maxBytes) { throw new Error('文件超过编辑器大小限制') }
+                if (!Number.isSafeInteger(total)) { throw new Error(t('Invalid remote file size')) }
+                if (options.maxBytes !== undefined && total > options.maxBytes) { throw new Error(t('The file exceeds the editor size limit')) }
                 let received = 0
                 const hash = options.sourceDigest ? createHash('sha256') : null
                 progress(0, total)
@@ -345,7 +346,7 @@ scp -f ${options.preserve ? '-p ' : ''}"$p" && printf '%s\\n' '${COMPLETE}'`
                     received += chunk.length
                     progress(received, total)
                 }
-                if (hash && hash.digest('hex') !== options.sourceDigest) { throw new Error('源文件已经变化，请重新比较') }
+                if (hash && hash.digest('hex') !== options.sourceDigest) { throw new Error(t('The source file changed. Compare again.')) }
                 await reader.ack()
                 await proc.write(ACK)
                 await reader.completed()
