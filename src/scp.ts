@@ -3,12 +3,18 @@ import { constants } from 'node:fs'
 import { copyFile, link, lstat, open, rename, unlink } from 'node:fs/promises'
 import { basename, join, posix } from 'node:path'
 import type { Readable } from 'node:stream'
-import { checkAbort, type Exec, shellQuote, withProcess } from './channel'
-import { hashScript, localDigest, publishNew } from './operations'
+import { checkAbort, type Exec, type RemoteProcess, shellQuote, withProcess } from './channel'
+import { command, hashScript, localDigest, publishNew } from './operations'
+import { remoteEntry } from './files'
 
 const ACK = Buffer.from([0])
 const COMPLETE = 'SCP-PLUS-OK'
+const CLEANUP_PENDING = 'SCP-PLUS-CLEANUP'
+const REJECTED = 'SCP-PLUS-ERROR '
 const CHUNK = 64 * 1024
+class ScpEof extends Error {
+    constructor() { super('SCP 通道提前关闭') }
+}
 export type Progress = (bytes: number, total: number) => void
 export interface CopyOptions {
     name?: string
@@ -30,7 +36,7 @@ class ScpReader {
     async take(max = Infinity): Promise<Buffer> {
         while (!this.rest.length) {
             const chunk = await this.input.next()
-            if (chunk.done) { throw new Error('SCP 通道提前关闭') }
+            if (chunk.done) { throw new ScpEof() }
             this.rest = chunk.value
         }
         const part = this.rest.subarray(0, max)
@@ -85,6 +91,27 @@ function errorCode(error: unknown): string | undefined {
     return (error as NodeJS.ErrnoException)?.code
 }
 
+// Only a clean EOF can make an acknowledgement ambiguous. Explicit SCP errors and stderr still fail the task.
+async function readUploadReply<T>(proc: RemoteProcess, read: () => Promise<T>): Promise<T | null> {
+    try {
+        return await read()
+    } catch (error) {
+        if (!(error instanceof ScpEof) || proc.stderr()) { throw error }
+        return null
+    }
+}
+
+async function discardUploadStage(exec: Exec, location: string): Promise<void> {
+    // The transfer signal may already be cancelled. Bound cleanup on a disconnected host.
+    const cleanup = new AbortController()
+    const timer = setTimeout(() => cleanup.abort(), 5000)
+    try {
+        await command(exec, `${location}
+if [ -d "$stage" ] && [ ! -L "$stage" ]; then rm -f "$stage/$name" && rmdir "$stage"; fi`, cleanup.signal)
+    } catch { /* Preserve the original transfer error. */ }
+    finally { clearTimeout(timer) }
+}
+
 export async function uploadFile(
     exec: Exec, localPath: string, remoteDirectory: string, progress: Progress, signal: AbortSignal,
     options: CopyOptions = {},
@@ -93,68 +120,109 @@ export async function uploadFile(
     const name = options.name ?? basename(localPath)
     checkName(name)
     if (!posix.isAbsolute(remoteDirectory)) { throw new Error('远程目标目录必须是绝对路径') }
-    // Receive in a private directory. Linking into "." atomically refuses every existing name,
-    // including a directory or a dangling symlink created after the initial check.
+    const stage = '.tabby-scp-' + randomUUID()
+    const location = `CDPATH=; cd ${shellQuote(remoteDirectory)} || exit 1
+name=${shellQuote(name)}
+stage=${shellQuote('./' + stage)}`
     const before = options.overwrite
         ? `if [ -L "./$name" ] || { [ -e "./$name" ] && [ ! -f "./$name" ]; }; then printf '\\001%s\\n' '只能覆盖普通文件'; exit 1; fi`
         : `if [ -e "./$name" ] || [ -L "./$name" ]; then printf '\\001%s\\n' '远程已存在同名文件或目录'; exit 1; fi`
-    const verify = options.expectedDigest ? `${hashScript}
-[ ! -L "./$name" ] && [ -f "./$name" ] && [ "$(digest "./$name")" = ${shellQuote(options.expectedDigest)} ] ||
-    { echo '目标文件已变化，请重新加载或比较' >&2; exit 1; }` : ''
-    const publish = options.overwrite
-        ? `[ ! -L "./$name" ] && { [ ! -e "./$name" ] || [ -f "./$name" ]; } && mv -f "$stage/$name" .`
-        : 'publish_new "$stage/$name" "./$name"'
-    const command = `CDPATH=; cd ${shellQuote(remoteDirectory)} || exit 1
-name=${shellQuote(name)}
-${publishNew}
+    const receive = `${location}
 ${before}
 umask 077
-stage=$(mktemp -d ./.tabby-scp.XXXXXXXX) || exit 1
-cleanup() { rm -f "$stage/$name" && rmdir "$stage"; }
-trap cleanup 0
-trap 'exit 1' HUP INT TERM
-scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stage" || exit 1
-${verify}
-${publish} && cleanup && trap - 0 && printf '%s\\n' '${COMPLETE}'`
+mkdir "$stage" || exit 1
+printf '\\000' || { rmdir "$stage"; exit 1; }
+exec scp -t ${options.preserve || options.mode !== undefined ? '-p ' : ''}"$stage"`
     const file = await open(localPath, constants.O_RDONLY | (constants.O_NOFOLLOW || 0) | (constants.O_NONBLOCK || 0))
+    let ownsStage = false
     try {
         const stat = await file.stat()
         if (!stat.isFile() || !Number.isSafeInteger(stat.size)) { throw new Error('请选择一个普通文件') }
         const total = stat.size
-        await withProcess(exec, command, signal, async proc => {
+        const time = Math.max(0, Math.floor(stat.mtimeMs / 1000))
+        const mode = (options.mode ?? (options.preserve ? stat.mode : 0o600)) & 0o777
+        const hash = createHash('sha256')
+        let sentDigest = ''
+        const accepted = await withProcess(exec, receive, signal, async proc => {
             const reader = new ScpReader(proc.stdout)
-            await reader.ack()
+            await reader.ack() // The remote mkdir succeeded for this upload.
+            ownsStage = true
+            await reader.ack() // The SCP sink is ready.
             if (options.preserve) {
-                const time = Math.max(0, Math.floor(stat.mtimeMs / 1000))
                 await proc.write(Buffer.from(`T${time} 0 ${time} 0\n`))
                 await reader.ack()
             }
-            const mode = (options.mode ?? (options.preserve ? stat.mode : 0o600)) & 0o777
             await proc.write(Buffer.from(`C${mode.toString(8).padStart(4, '0')} ${total} ${name}\n`))
             await reader.ack()
             let sent = 0
             progress(0, total)
             const buffer = Buffer.allocUnsafe(CHUNK)
-            const hash = options.sourceDigest ? createHash('sha256') : null
             while (sent < total) {
                 checkAbort(signal)
                 const { bytesRead } = await file.read(buffer, 0, Math.min(CHUNK, total - sent), sent)
                 if (!bytesRead) { throw new Error('本地文件在上传期间变短了') }
                 const chunk = buffer.subarray(0, bytesRead)
-                hash?.update(chunk)
+                hash.update(chunk)
                 await proc.write(chunk)
                 sent += bytesRead
                 progress(sent, total)
             }
             checkAbort(signal)
-            if (hash && hash.digest('hex') !== options.sourceDigest) { throw new Error('源文件已经变化，请重新比较') }
+            sentDigest = hash.digest('hex')
+            if (options.sourceDigest && sentDigest !== options.sourceDigest) { throw new Error('源文件已经变化，请重新比较') }
             await proc.write(ACK)
-            await reader.ack()
-            await proc.end()
-            await reader.completed()
+            const reply = await readUploadReply(proc, () => reader.record())
+            if (reply !== null && reply !== 0) { throw new Error('远端没有确认 SCP 数据') }
+            // The sink has already closed the file before its ACK. No shell trailer is needed on this channel.
+            if (reply === 0) {
+                try { await proc.end() } catch { checkAbort(signal) }
+            }
+            return reply === 0
         })
+        checkAbort(signal)
+        if (!accepted) {
+            const item = await remoteEntry(exec, posix.join(remoteDirectory, stage, name), signal)
+            if (item?.kind !== 'file' || item.size !== total ||
+                ((options.preserve || options.mode !== undefined) && item.mode !== mode) ||
+                (options.preserve && item.mtime !== time)) {
+                throw new Error('远端未确认接收，暂存文件未通过校验')
+            }
+        }
+        const verifyTarget = options.expectedDigest ? `[ ! -L "./$name" ] && [ -f "./$name" ] &&
+    [ "$(digest "./$name")" = ${shellQuote(options.expectedDigest)} ] ||
+    reject '目标文件已变化，请重新加载或比较'` : ''
+        const publish = options.overwrite
+            ? `[ ! -L "./$name" ] && { [ ! -e "./$name" ] || [ -f "./$name" ]; } && mv -f "$stage/$name" .`
+            : 'publish_new "$stage/$name" "./$name"'
+        const commit = `${location}
+reject() { printf '%s%s\\n' '${REJECTED}' "$1"; exit 1; }
+[ -d "$stage" ] && [ ! -L "$stage" ] && [ -f "$stage/$name" ] && [ ! -L "$stage/$name" ] ||
+    reject '暂存文件已变化'
+${options.expectedDigest || !accepted ? hashScript : ''}
+${accepted ? '' : `[ "$(digest "$stage/$name")" = ${shellQuote(sentDigest)} ] || reject '暂存文件 SHA-256 不匹配'`}
+${verifyTarget}
+${publishNew}
+${publish} || reject '无法将暂存文件提交到目标名称'
+if rm -f "$stage/$name" && rmdir "$stage"; then printf '%s\\n' '${COMPLETE}'
+else printf '%s\\n' '${CLEANUP_PENDING}'; fi`
+        const result = await withProcess(exec, commit, signal, proc => readUploadReply(proc, async () => {
+            const reply = await new ScpReader(proc.stdout).line()
+            if (reply === COMPLETE || reply === CLEANUP_PENDING) { return reply }
+            throw new Error(reply.startsWith(REJECTED) ? reply.slice(REJECTED.length) : '未收到远端完成确认')
+        }))
+        if (result === null) {
+            // Only a successful publication removes our private directory. Also verify the published bytes.
+            const digest = await command(exec, `${location}
+${hashScript}
+if [ ! -e "$stage" ] && [ ! -L "$stage" ] && [ -f "./$name" ] && [ ! -L "./$name" ]; then digest "./$name"
+else printf 'UNCOMMITTED'; fi`, signal)
+            if (digest === 'UNCOMMITTED') { throw new Error('远端未确认提交，无法核实目标文件') }
+            if (digest !== sentDigest) { throw new Error('远端未确认提交，目标文件 SHA-256 不匹配') }
+        }
+        ownsStage = result === CLEANUP_PENDING
     } finally {
-        await file.close()
+        try { await file.close() }
+        finally { if (ownsStage) { await discardUploadStage(exec, location) } }
     }
 }
 

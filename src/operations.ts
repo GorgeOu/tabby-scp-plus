@@ -58,7 +58,7 @@ export async function localDigest(absolute: string, signal: AbortSignal): Promis
 }
 
 // russh does not expose exit status on every supported version. Require a positive completion record.
-async function command(exec: Exec, script: string, signal: AbortSignal): Promise<string> {
+export async function command(exec: Exec, script: string, signal: AbortSignal): Promise<string> {
     return withProcess(exec, `{ ${script}\n} && printf '\\000DONE\\000'`, signal, async proc => {
         const parts: Buffer[] = []
         let length = 0

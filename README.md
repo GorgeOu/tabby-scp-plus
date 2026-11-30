@@ -2,9 +2,9 @@
 
 在 Tabby 的 SSH 标签页中打开双栏文件管理器，左侧浏览本机，右侧浏览服务器。可选 SCP 或 SFTP，两种模式都支持传输、文件管理、编辑、校验和同步。有活动的 SSH 连接时，插件会复用这条已认证的连接。
 
-## 安装或从 0.1 升级
+## 安装与升级
 
-1. [下载 v0.3.0 安装包](https://github.com/GorgeOu/tabby-scp-plus/raw/refs/heads/main/downloads/tabby-scp-plus-0.3.0.tgz)，或按下文从源码构建。
+1. [下载 v0.3.1 安装包](https://github.com/GorgeOu/tabby-scp-plus/raw/refs/heads/main/downloads/tabby-scp-plus-0.3.1.tgz)，或按下文从源码构建。
 2. 在 Tabby 中打开 **设置 → 插件 → 打开插件目录**，然后完全退出 Tabby。
 3. 将压缩包内的 `package` 文件夹放到插件目录的 `node_modules` 下，并改名为 `tabby-scp-plus`。升级时替换这个同名插件文件夹。最终应该能找到 `node_modules/tabby-scp-plus/package.json` 和相邻的 `dist` 文件夹。
 4. 重启 Tabby，连接 SSH。点击顶部工具栏的双向箭头 **SCP / SFTP 文件传输**，或右键 SSH 标签页选择 **打开 SCP 文件传输** 或 **打开 SFTP 文件传输**。分屏时使用当前聚焦的 SSH 窗格。
@@ -36,6 +36,8 @@ SFTP 模式通过服务器的 `sftp` 子系统浏览和修改文件，初始位�
 ## 队列
 
 任务入队时固定源和目标路径，之后可以继续浏览。队列显示当前文件、字节进度、速度、跳过数量及失败原因。支持取消、优先处理等待中的普通传输、重试，以及清除已结束的记录。
+
+SCP 上传会在所有字节发送后，通过独立的 SSH 通道提交远端文件。缺少接收或提交回执时，插件会核对暂存状态并使用 SHA-256 校验文件内容，核实成功后才将任务标为已完成。
 
 **暂停队列** 会暂停派发新任务，当前任务继续完成。重试会从文件开头开始。切换 Tabby 标签页时传输继续，关闭工作区时会提示仍在进行的操作。
 

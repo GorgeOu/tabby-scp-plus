@@ -5,7 +5,7 @@ const { randomBytes } = require('node:crypto')
 const fs = require('node:fs/promises')
 const os = require('node:os')
 const path = require('node:path')
-const { Readable } = require('node:stream')
+const { PassThrough, Readable } = require('node:stream')
 const { downloadFile, uploadFile } = require('../dist/scp')
 const { listLocal, listRemote } = require('../dist/files')
 const { TransferQueue } = require('../dist/queue')
@@ -60,6 +60,110 @@ test('real SCP round trip for binary and empty files, Unicode and literal shell 
             assert.deepEqual(samples.at(-1), [bytes.length, bytes.length])
         }
     }
+})
+
+test('a dropped upload stays successful when the SSH channel ends before the final shell reply', interop, async t => {
+    const [local, remote] = await dirs(t)
+    const name = '拖入的文件.bin'
+    const bytes = randomBytes(190073)
+    const source = path.join(local, name)
+    await fs.writeFile(source, bytes)
+    const exec = async (cmd, signal) => {
+        const proc = await shellExec(cmd, signal)
+        if (!cmd.includes('scp -t')) { return proc }
+        const stdout = new PassThrough()
+        // The SCP peer and its publication script really run. The SSH relay loses only the final stdout record.
+        proc.stdout.on('data', part => {
+            const marker = part.indexOf('SCP-PLUS-OK')
+            stdout.write(marker < 0 ? part : part.subarray(0, marker))
+        })
+        proc.stdout.on('end', () => stdout.end())
+        return { ...proc, stdout }
+    }
+    let resolve
+    const finished = new Promise(done => { resolve = done })
+    const queue = new TransferQueue(exec, noop, resolve)
+    queue.add([{ name, source, destination: remote, direction: 'upload', policy: 'skip', preserve: true }])
+    const job = await finished
+    assert.equal(job.bytes, bytes.length)
+    assert.deepEqual(await fs.readFile(path.join(remote, name)), bytes)
+    assert.equal(job.state, 'done', job.error)
+    assert.deepEqual(await fs.readdir(remote), [name])
+})
+
+test('losing the publication reply requires both a committed stage and the exact uploaded contents', interop, async t => {
+    const [local, remote] = await dirs(t)
+    const source = path.join(local, 'item'), target = path.join(remote, 'item')
+    const signal = new AbortController().signal
+    await fs.writeFile(source, 'good')
+    for (const outcome of ['published', 'changed', 'never published']) {
+        await fs.writeFile(target, 'good')
+        const exec = async (cmd, abort) => {
+            if (!cmd.includes('SCP-PLUS-OK') || cmd.includes('scp -t')) { return shellExec(cmd, abort) }
+            if (outcome === 'never published') { return scripted([])() }
+            const proc = await shellExec(cmd, abort)
+            const stdout = Readable.from((async function* () {
+                for await (const _ of proc.stdout) { /* Discard the reply after the real command runs. */ }
+                if (outcome === 'changed') { await fs.writeFile(target, 'evil') }
+            })())
+            return { ...proc, stdout }
+        }
+        const transfer = uploadFile(exec, source, remote, noop, signal, { overwrite: true })
+        if (outcome === 'published') { await transfer }
+        else { await assert.rejects(transfer, /SHA-256|无法核实/) }
+        assert.equal(await fs.readFile(target, 'utf8'), outcome === 'changed' ? 'evil' : 'good')
+        assert.deepEqual(await fs.readdir(remote), ['item'])
+    }
+})
+
+test('a missing final SCP ACK recovers only intact staged bytes and an explicit peer error stays fatal', interop, async t => {
+    const [local, remote] = await dirs(t)
+    const bytes = Buffer.from('payload'), source = path.join(local, 'item')
+    await fs.writeFile(source, bytes)
+    for (const fault of ['lost ack', 'corrupt', 'negative ack']) {
+        const exec = async (cmd, signal) => {
+            const proc = await shellExec(cmd, signal)
+            if (!cmd.includes('scp -t')) { return proc }
+            const stdout = new PassThrough()
+            let finishing = false
+            proc.stdout.on('data', part => {
+                if (!finishing) { stdout.write(part); return }
+                if (fault === 'negative ack') { stdout.write(Buffer.from('\x01disk full\n')) }
+                stdout.end()
+                void proc.end()
+            })
+            proc.stdout.on('end', () => stdout.end())
+            return { ...proc, stdout, write: async data => {
+                finishing = data.length === 1 && data[0] === 0
+                await proc.write(fault === 'corrupt' && data.equals(bytes) ? Buffer.alloc(data.length) : data)
+            } }
+        }
+        const name = fault
+        const transfer = uploadFile(exec, source, remote, noop, new AbortController().signal, { name, preserve: true })
+        if (fault === 'lost ack') {
+            await transfer
+            assert.deepEqual(await fs.readFile(path.join(remote, name)), bytes)
+        } else { await assert.rejects(transfer, fault === 'corrupt' ? /SHA-256/ : /disk full/) }
+        assert.deepEqual(await fs.readdir(remote), ['lost ack'])
+    }
+})
+
+test('an acknowledged publication retries staging cleanup without failing the uploaded file', interop, async t => {
+    const [local, remote] = await dirs(t)
+    const source = path.join(local, 'cleanup')
+    await fs.writeFile(source, 'kept')
+    let interrupted = false
+    const exec = (cmd, signal) => {
+        if (cmd.includes('SCP-PLUS-CLEANUP')) {
+            interrupted = true
+            cmd = cmd.replace('rmdir "$stage"', 'false')
+        }
+        return shellExec(cmd, signal)
+    }
+    await uploadFile(exec, source, remote, noop, new AbortController().signal)
+    assert.equal(interrupted, true)
+    assert.equal(await fs.readFile(path.join(remote, 'cleanup'), 'utf8'), 'kept')
+    assert.deepEqual(await fs.readdir(remote), ['cleanup'])
 })
 
 test('both directions preserve existing destinations, including a dangling link', interop, async t => {
